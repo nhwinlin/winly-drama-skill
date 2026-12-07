@@ -1,7 +1,7 @@
 ---
 name: winly-drama
 description: |
-  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.3.0。本地 MiniMax H3 出片。
+  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.4.0。本地 MiniMax H3 出片。
   丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图（场景四查 + 道具卡）→ 拆分镜（直出 v3 JSON）→
   前端机检 → 提交 ComfyUI 出片 → 后端抽帧质检。
   用于：Winly Drama / 出片 / 跑片 / 一条龙 / 丢小说进去 / 拆分镜 / 写剧本 / 改编成片 /
@@ -10,7 +10,7 @@ description: |
   道具一致性 / 道具漂 / 手里东西换手 / 段间站位漂 / 反打盲区 / 那把吉他变了 / 物件变样 /
   资产图 / 人物卡 / 场景卡 / 道具卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.3.0
+version: 2.4.0
 agent_created: true
 ---
 
@@ -680,6 +680,7 @@ git -C $S push
 
 | 版本 | 改了什么 |
 |---|---|
+| 2.4.0 | 整包 vendor 漫剧老李 V8.2.0-SLIM（`vendor/manju-laoli/`，MIT，只读镜像）并新增第十七节：适用 13 条 / 不适用 6 条覆盖表 + 消化标准动作。他 5 条判据与我们物理冲突（七段式、C33 焦段、C1 30 秒、A 锁、M0 不持有图），所以是"镜像 + 逐条适配"，不是替换流程 |
 | 2.3.0 | 融 A 档四条（出处漫剧老李 V8.2.0-SLIM，全部不依赖 Seedance）：① 分镜加顶层 `blocking` 房间基准 + 段 2 起 `handoff` 末态交接快照（`validate_storyboard.py` 新增 H-07 / H-08 / W-09）；② 禁罗盘角度与画面左右（新增 `COMPASS_BAN`，报 F-04）；③ `assets.json` 新增 `kind=prop` 与场景 `reverse`（道具单实例锁 + 反打盲区母版，`check_scene.py` 扩两支、`gen_asset.py` 自检同步）；④ 新增 `check_all.py` 一键跑三道门，P4 从四道门升为五道门；`render_md.py` 渲染房间基准与交接快照 |
 | 2.2.0 | 加「场景卡四查」：`assets.json` 的场景必须写 `place/view/must_have/must_not_have`；新增 `check_scene.py` 三层校验（清单完整性 / 提示词自洽 / 分镜串景）；`gen_asset.py` 提交前先跑自检，不过就一张都不提交；写明"H3 无负向提示词，否定句没用"；P4 从三道门升为四道门 |
 | 2.1.4 | 修 B 引擎输出链：补 `CreateVideo`→`SaveVideo`，成片改从 `finals\final_*.mp4` 取 |
@@ -689,3 +690,54 @@ git -C $S push
 | 2.0.0 | 反向合并 `short-drama-director`，七阶段重写，v3 JSON 为唯一真相 |
 | 1.2.1 | 恢复 README |
 | 1.2.0 | 初版成型 |
+
+---
+
+## 十七、规则库（漫剧老李 V8.2.0-SLIM · 本地只读镜像）
+
+`vendor/manju-laoli/` 是 `https://github.com/lixiaoxiao9888-create/manju-laoli-skill` 的原样镜像（HEAD `5b7befe`，2026-11-26，11 包 / 138 份 md / 4.6 MB / MIT）。**只读，不许改 vendor 里的任何文件**——改了就跟上游对不上，下次合并会冲突。
+
+**三条使用规矩**：
+
+1. **流程真相仍是本文件**。七阶段、六段式、v3 JSON、帧网格，一条都不改。vendor 只用来"查证为什么"——某个判据的出处、病灶、实测反例。
+2. **vendor 的 `scripts/` 不许入口化**。他的 `validate_prompt.py` / `audit_contract.py` / `gate_check.py` / `check_locks.py` 全部按 Seedance 七段式写，跑我们的稿子会误报或直接 FAIL。我们的门只有 `validate_storyboard.py` / `mk_prompt.py` / `check_scene.py` / `check_all.py` / `h3qc.py`。
+3. **搬一条就要落地一条**：搬进来的规则必须改写成 H3 口径、进机检、记进第十六节版本记录。只在 vendor 里"看过了"不算融合。
+
+### 17.1 适用（已在用或待适配）
+
+| 他的条文 | 治什么病 | 我们的落点 |
+|---|---|---|
+| `sd-asset-engine/references/scene-grid-template.md` 五宫格母版 | 空间真实参照 + 1 槽 5 视角；反打盲区 | 待适配（B1，先实测一张） |
+| 同上 §10.2 图1B 反打盲区母版 | 180° 反打的盲区墙 | **已落地**（`assets.json` 的 `reverse`，2.3.0） |
+| `character-portrait-templates.md` 角色四格纯图板 | 唯一清晰脸 + 三格无脸全身，治脸漂与头身比失真 | 待适配（B1） |
+| `prop-template.md` + `continuity-and-crowd.md §二` 道具单实例锁 | 一物两实例、道具图长手 | **已落地**（`kind=prop`，2.3.0） |
+| `sd-qc-engine/references/continuity-ledger.md` 人物账/场景账/时间轴账 | 跨镜跨集穿帮（换装、换手、晴转暴雨） | 待适配（B2，单集口径先做） |
+| `cross-segment-spatial-handoff.md §五` 段尾交接快照 | 段 2 起站位与手持漂 | **已落地**（`handoff`，2.3.0） |
+| `blocking-direction.md` 镜内朝向四铁律 | 罗盘角度、画面左右 | **已落地**（`F-04` + 四铁律，2.3.0） |
+| `machine-check-manual.md` C17 系列（摆位必入画 / C17d 跨段站位漂移 / C17e 新面孔首现） | "B 在下一镜不见了"、位置变了没交代 | 待适配（B3） |
+| 同上 C32 画面段最低三要素（背景元素 + 光线方向） | 每镜背景空着，模型自配背景 → 跨镜背景不一致 | 待适配（B3，最高优先） |
+| 同上 C38 段间缺桥接声明 / C7b·C7c 元检查 | 段间硬切；**脚本静默失效仍报绿灯** | 待适配（B3） |
+| `sd-decision-engine` 情境映射 E01~E15 | 分镜选型没依据 | 备查（选镜头时翻） |
+| `sd-combat-engine` / `sd-real-engine` / `sd-xuanhuan-engine` | 打戏分镜（我们暂无打戏集） | 备查 |
+| `sd-recon-engine` | 对标采风与拆解 | 备查（开新书时翻） |
+
+### 17.2 不适用（照抄会坏）
+
+| 他的条文 | 为什么不能用 |
+|---|---|
+| 七段式投喂（`【画幅风格】【场景资产】【核心人物】【站位声明】【时间轴分镜】【音效】【强制禁止项】`） | 我们挂参考图就固定走 **Ref2VA 六段式**，加栏组装不上 |
+| `C33` 每镜必须标 `\d+mm` 焦段 | 我们红线第 2 条**禁焦段**，H3 只认身体裁切线，写焦段会被拍成 1:1 微距 |
+| `C1` 段时长 ≤30s、`duration-and-pacing-law.md` 25~30 秒满载 | 我们单段 ≤240 帧 / 10 秒，超了模型吞镜成定格 |
+| `scripts/check_locks.py` 的 A 锁（模型版本） | 只认 Seedance 2.5 / 2.0，写 H3 直接 L6 FAIL |
+| `M0/M1/M2` 素材形态承诺"不持有图" | 我们 `gen_asset.py` 自己出图，契约相反 |
+| 时间轴账的 Seedance 整数秒口径 | 我们用 **17k+5 帧网格**（5.167 / 7.292 / 8.0），整数秒会撞 `H-02` |
+
+### 17.3 消化的标准动作
+
+搬一条 = 四个动作，缺一个就不算：
+
+1. 从 vendor 对应的 md 里读**判据原文 + 病灶实测例**（别只看标题）；
+2. 改写成 H3 口径（换字段、换单位、换阈值）；
+3. 落进脚本（`validate_storyboard.py` / `check_scene.py`），并跑正例 + 负例各一次；
+4. 记进 17.1 表格的状态列 + 第十六节版本记录。
+

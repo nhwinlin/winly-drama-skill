@@ -56,3 +56,9 @@ Winly Drama — 本地 MiniMax H3 短剧出片生产线（剧本 → 分镜 → 
 ## 用法
 
 把 skill 当通用出片机，作品目录用 `--project` 指过去。完整流程见 `SKILL.md`。
+
+## 规则库（vendor/manju-laoli）
+
+`vendor/manju-laoli/` 是 `lixiaoxiao9888-create/manju-laoli-skill`（V8.2.0-SLIM，HEAD `5b7befe`，MIT）的原样镜像，11 包 / 138 份 md / 3.8 MB，**只读**。
+
+它是"查证为什么"的资料库，不是流程主体：七阶段、六段式、v3 JSON、帧网格仍以本仓库为准。他的 5 条判据与我们物理冲突（七段式投喂、每镜标焦段、单段 30 秒、Seedance 模型锁、M0 不持有图），照抄会坏片——适用与不适用清单见 `SKILL.md` 第十七节，使用规矩见 `vendor/SOURCE.md`。
