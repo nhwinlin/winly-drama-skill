@@ -90,14 +90,40 @@ def build_retention(shots, subjects):
     return "\n".join(lines)
 
 
+def build_room_anchor(doc):
+    """把顶层 blocking 五方位编译成一句固定的房间锚（V2.4.2）。
+
+    为什么要有：blocking 原来只喂给 validate_storyboard（H-07），提示词里一个字都没有。
+    模型拿到「a small teaching room + tall window」这种模糊描述，就按「临街琴行门面」的先验
+    自己搭出一个卷帘门 + 红招牌——参考图只顶到人物和光位，墙体没被锁住。
+    这里把五个方位按序拼成一句正向描述，接在 style 后面，每段都带。
+    """
+    bl = doc.get("blocking") or {}
+    if not isinstance(bl, dict):
+        return ""
+    vals = []
+    for k in ("north", "east", "south", "west", "center"):
+        v = (bl.get(k) or "").strip()
+        if v:
+            vals.append(v)
+    if len(vals) < 2:
+        return ""
+    return ("The room itself stays fixed across the shots: " + "; ".join(vals) +
+            ". Every fixture keeps its place, the walls run unbroken from corner to corner, "
+            "and the tiled floor stays bare and swept.")
+
+
 def build_detailed(doc, shots, single=None):
     """single=None 时把多段顺次拼成一条长描述（仅供通读）；
     single=某段时只出该段，段内 [Shot] 从 1 起编号 —— 这才是提交给 H3 的形态。
     """
     style = (doc.get("style") or "").strip()
+    room = build_room_anchor(doc)
     parts = []
     if style:
         parts.append(style)
+    if room:
+        parts.append(room)
     if single is not None:
         body = (single.get("desc") or "").strip()
         cuts = single.get("cuts") or []

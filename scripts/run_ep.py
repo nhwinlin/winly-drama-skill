@@ -588,6 +588,9 @@ def main():
     ap.add_argument("--unlock-once", action="store_true")
     ap.add_argument("--accept-fingerprint", action="store_true")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--resume", action="store_true",
+                    help="复用配置里的 project_dir 存档目录（断点续跑 / 只补末段）。"
+                         "默认每次用 <project_dir>_<时间戳> 的独立目录，避免采样器拿旧分段拼一遍还报 success")
     a = ap.parse_args()
 
     if not os.path.exists(a.config):
@@ -599,6 +602,13 @@ def main():
     root = (a.project or cfg.get("project_root")
             or os.environ.get("WINLY_PROJECT") or os.path.dirname(HERE))
     set_project(root, cfg)
+
+    # 存档目录隔离（V2.4.2）：SequenceForge 看到同名 存档目录 里已有 seg_*.mp4 会直接复用，
+    # 只重拼一条 final 还报 success —— 实测整片「重跑」只用 4 分 56 秒，画面全是旧的。
+    # 默认每次给独立目录；要断点续跑显式 --resume。
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    base_dir = cfg.get("project_dir") or cfg["run_name"]
+    cfg["project_dir"] = base_dir if a.resume else "%s_%s" % (base_dir, stamp)
 
     print("=" * 74)
     print("  %s   %s" % (cfg.get("episode", "?"), cfg.get("scene", "")))
@@ -629,6 +639,7 @@ def main():
                                        cfg.get("preset") or "Draft"))
     print("     参考图 %s" % [r.get("as") for r in (cfg.get("refs") or [])])
     print("     工作流指纹 %s%s" % (actual_md5[:8], "（本次豁免）" if waived else ""))
+    print("     存档目录 %s%s" % (cfg["project_dir"], "（--resume 复用）" if a.resume else "（本次独占，不复用旧分段）"))
 
     if a.dry_run:
         print("\n--dry-run 结束，未提交。")
@@ -650,7 +661,6 @@ def main():
         prompt, total_frames = build_api(wf, doc, texts, refs, cfg)
 
     # 存档：提交前把完整 prompt 落盘，出问题能查到底发了什么
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     run_dir = os.path.join(LEDGER, "%s_%s" % (cfg["run_name"], stamp))
     os.makedirs(run_dir, exist_ok=True)
     snap = copy.deepcopy(prompt)
@@ -726,6 +736,19 @@ def main():
         vids = sorted(cand, key=os.path.getmtime, reverse=True)
         if not vids:
             print("\n× 没找到本次成片 —— finals 与 output 都没有新 mp4")
+        # 分段新产校验（V2.4.2）：成片 mtime 是新的不代表画面是新的。
+        # 采样器认存档里已有的分段缓存（finals\seg_*.mp4 与根目录 seg_*.pt 两处）时只重拼 final。
+        segs = (sorted(glob.glob(os.path.join(pdir, "finals", "seg_*.mp4")))
+                + sorted(glob.glob(os.path.join(pdir, "seg_*.pt"))))
+        n_seg = len(doc["shots"])
+        stale = [p for p in segs if os.path.getmtime(p) < submit_epoch - 5]
+        if stale or len(segs) < n_seg:
+            print("\n× 这次没有真正重渲：存档目录 %s 里有 %d/%d 段是旧的（%s）"
+                  % (cfg["project_dir"], len(stale), n_seg,
+                     ", ".join(os.path.basename(p) for p in stale[:4]) or "段数不足"))
+            print("  采样器复用了这个目录里已有的分段缓存，成片只是重拼。"
+                  "不带 --resume 重跑，让它用 <project_dir>_<时间戳> 的独立目录。")
+            return 4
     else:
         vids = [os.path.join(CF, "output", o) for o in outs if o]
         vids = [p for p in vids if os.path.exists(p) and p.endswith(".mp4")]

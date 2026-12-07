@@ -1,16 +1,17 @@
 ---
 name: winly-drama
 description: |
-  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.4.1。本地 MiniMax H3 出片。
+  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.4.2。本地 MiniMax H3 出片。
   丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图（场景四查 + 道具卡）→ 拆分镜（直出 v3 JSON）→
   前端机检 → 提交 ComfyUI 出片 → 后端抽帧质检。
   用于：Winly Drama / 出片 / 跑片 / 一条龙 / 丢小说进去 / 拆分镜 / 写剧本 / 改编成片 /
   低精度样片 / 分镜校验 / 场景校验 / 场景不对 / 内景出成街景 / 琴房里出现卷闸 / 招牌乱码 /
+  重跑 / 假重跑 / 复用旧分段 / 提示词里没有房间 / 存档目录 /
   角色漂 / 人物漂 / 对白被吞 / 一个镜头里多出一个人 /
   道具一致性 / 道具漂 / 手里东西换手 / 段间站位漂 / 反打盲区 / 那把吉他变了 / 物件变样 /
   资产图 / 人物卡 / 场景卡 / 道具卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.4.1
+version: 2.4.2
 agent_created: true
 ---
 
@@ -350,6 +351,8 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 
 段内所有朝向、机位、走位都对着这五个锚写（`面向门口`、`背对窗`、`绕过谱架`），**不写画面左右、不写罗盘角度**。缺方位或整份没写 → `H-07` E；段 2 起正文一个固定物都没提到 → `W-09` W。
 
+**V2.4.2：`blocking` 现在会编译进提示词。** 以前它只喂给校验器，`mk_prompt.py` 一个字都不用——模型只看到 subject 定义里那句模糊的「a small teaching room…tall window」，就按「临街琴行门面」的先验自己搭了卷帘门加红招牌，参考图只顶到人物和光位。现在 `build_room_anchor()` 把五方位按 north→east→south→west→center 拼成一句正向描述（`The room itself stays fixed across the shots: … Every fixture keeps its place, the walls run unbroken from corner to corner, and the tiled floor stays bare and swept.`），接在 `style` 后面，**每段都带**。所以写 `blocking` 不只是过门，它直接决定画面里的墙。
+
 ### 末态交接快照 `handoff`（V2.3.0 新增 · 段 2 起必填）
 
 段 2 起每段末尾写四条，下一段 `00:00` 直接照抄，**不要回头去猜上一段结尾**：
@@ -430,6 +433,17 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 ```
 
 **`run_ep.py` 是唯一出片通道。** 禁止自己写 curl、禁止自己搭图、禁止读别的 workflow。
+
+### 存档目录隔离与「新产」校验（V2.4.2 · 不许跳）
+
+**为什么加**：采样器看到 `<project_dir>` 存档里已有分段缓存（`finals\seg_*.mp4` 与根目录 `seg_*.pt` 两处）就直接复用，只重拼一条 final，还回 `status=success`。实测一次「整片重跑」只用 4 分 56 秒，`final_*.mp4` 的 mtime 是新的，分段还是上一轮 15:23–15:34 的旧文件——画面一个字没变，卷闸原地不动，照样报成功。
+
+规矩两条：
+
+1. **默认每次独占目录**：`run_ep.py` 自动把 `project_dir` 改成 `<project_dir>_<YYYYmmdd-HHMMSS>` 再提交，配置里写死的老目录不再被复用。要断点续跑 / 只补末段，显式加 `--resume`，提交计划里会打「（--resume 复用）」。
+2. **出片后回读段文件**：`finals\seg_*.mp4` 与根目录 `seg_*.pt` 合计任一段 mtime 早于提交时刻，或段数不足，直接打「这次没有真正重渲」并**退出码 4**，不跑质检、不当成功。
+
+判断「这条是不是真重跑过」只看两处：段文件 mtime 全在这次提交之后，且段数 = 分镜段数。final 的 mtime 不算证据。
 
 ### 三道锁
 
@@ -532,6 +546,8 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 | **`run_ep --dry-run` 报全绿，而稿子明明缺 `handoff`** | 校验 A 跑的是**作品目录里的旧副本**（`剧本\原著版\validate_storyboard.py`），不是 skill 的脚本 | 2.4.1 已固定用 `scripts\validate_storyboard.py`；作品目录里那份旧副本删掉，别再留 |
 | 单跑 `validate_storyboard.py` 报「可以提交」，字数/声景/配乐其实没查 | v3 分支原来把官方 8 项甩给 `mk_prompt`，自己照样按 `errs==0` 报绿 | 2.4.1 已在同一进程里代跑官方 8 项；跑不起来时退出码 3，不算绿 |
 | 图都出完了才发现"分镜挂了 4 张、配置只有 3 条" | 槽位一致性原先要到 `run_ep.prep_refs` 才查 | `check_scene.py` 的 L4（带 `--config`）在 P4 就拦 |
+| **重跑只用 5 分钟就报 success，画面却是旧的** | 采样器认了同名存档目录里的 `seg_*.pt` / `finals\seg_*.mp4` 缓存，只重拼 final，段文件 mtime 没变 | 2.4.2 每次自动用 `<project_dir>_<时间戳>` 独占目录，出片后回读段文件 mtime，旧了报退出码 4；要续跑加 `--resume` |
+| **参考图是干净内景，片里还是冒卷帘门/招牌** | `blocking` 只进了校验，没进提示词；房间只靠 subject 定义一句模糊描述，模型按"临街琴行"先验自搭 | 2.4.2 `build_room_anchor()` 把五方位编译成一句房间锚插进每段 `detailed_description`；同时把墙面写成"四面闭合、转角不断"的正面句 |
 
 ---
 
@@ -690,6 +706,7 @@ git -C $S push
 
 | 版本 | 改了什么 |
 |---|---|
+| 2.4.2 | 修两处「报成功但画面没变 / 参考图再好也白搭」：① `run_ep.py` 加**存档目录独占**（默认 `<project_dir>_<YYYYmmdd-HHMMSS>`，`--resume` 才复用老目录）+ **分段新产校验**（`seg_*.mp4` 有任一段 mtime 早于提交时刻、或段数不足，打「这次没有真正重渲」并退出码 4）——起因是 SequenceForge 复用同目录旧分段缓存（`seg_*.pt` / `finals\seg_*.mp4`）、只重拼 final 就回 success，整片"重跑"4 分 56 秒，分段全是上一轮的；② `mk_prompt.py` 新增 `build_room_anchor()`，把顶层 `blocking` 五方位编译成正向房间锚句、接在 `style` 后逐段下发——起因是 `blocking` 原来只喂校验器，提示词里房间只有一句模糊描述，模型按"临街琴行门面"先验自搭卷帘门＋红招牌，参考图顶不住 |
 | 2.4.1 | 修四处「校验躲在假的绿灯后面」：① `validate_storyboard.py` 的 v3 分支改为**代跑官方六段式 8 项**（原来只甩一句"请跑 mk_prompt"，然后照样输出"可以提交"），跑不起来时退出码 3 不算绿；② `mk_prompt.py --check` 在官方校验器没载入时改报**退出码 2**（原来 `errs_total` 恒 0 会报"全部段落通过"）；③ `run_ep.py` 改成**稿子先校、环境后锁**，且校验 A 固定用 skill 自己的 `scripts\validate_storyboard.py`（原来用 `SCRIPTS` 变量指向作品目录，跑的是那里的旧副本）；④ `check_scene.py` 新增 **L4 槽位一致**（分镜 `<Picture k>` ↔ 配置 refs ↔ 图在盘上，含 `_refs`/`定稿` 双目录回落），`check_all.py` 增加第 4 道 `run_ep --dry-run`（带 `--config` 才跑）并改掉"全绿就可以进 P5"的话术 |
 | 2.4.0 | 整包 vendor 漫剧老李 V8.2.0-SLIM（`vendor/manju-laoli/`，MIT，只读镜像）并新增第十七节：适用 13 条 / 不适用 6 条覆盖表 + 消化标准动作。他 5 条判据与我们物理冲突（七段式、C33 焦段、C1 30 秒、A 锁、M0 不持有图），所以是"镜像 + 逐条适配"，不是替换流程 |
 | 2.3.0 | 融 A 档四条（出处漫剧老李 V8.2.0-SLIM，全部不依赖 Seedance）：① 分镜加顶层 `blocking` 房间基准 + 段 2 起 `handoff` 末态交接快照（`validate_storyboard.py` 新增 H-07 / H-08 / W-09）；② 禁罗盘角度与画面左右（新增 `COMPASS_BAN`，报 F-04）；③ `assets.json` 新增 `kind=prop` 与场景 `reverse`（道具单实例锁 + 反打盲区母版，`check_scene.py` 扩两支、`gen_asset.py` 自检同步）；④ 新增 `check_all.py` 一键跑三道门，P4 从四道门升为五道门；`render_md.py` 渲染房间基准与交接快照 |
