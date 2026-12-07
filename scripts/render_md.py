@@ -147,6 +147,18 @@ def render(data: dict, show_style: bool = True) -> str:
         L.append(f"> {data['summary']}")
         L.append("")
 
+    if isinstance(data.get("blocking"), dict):
+        L.append("## 房间基准（绝对方位）")
+        L.append("")
+        L.append("> 五方位各绑一个固定物。段内一切朝向、机位都对着这些锚写，不用画面左右。")
+        L.append("")
+        for k, label in (("north", "北"), ("east", "东"), ("south", "南"),
+                         ("west", "西"), ("center", "中心")):
+            v = data["blocking"].get(k)
+            if v:
+                L.append(f"- **{label}**：{v}")
+        L.append("")
+
     # ---------- 逐段 ----------
     L.append("## 分镜")
     L.append("")
@@ -189,6 +201,20 @@ def render(data: dict, show_style: bool = True) -> str:
                     L.append(f"- 「{d.strip()}」")
                     all_dialog.append((sid, no, d.strip()))
                 L.append("")
+
+        h = sh.get("handoff")
+        if isinstance(h, dict):
+            L.append("**末态交接快照（下一段 00:00 逐字段照抄）**")
+            L.append("")
+            L.append("| 项 | 值 |")
+            L.append("|---|---|")
+            for k, label in (("camera", "本段末机位侧"), ("anchors", "固定可见锚"),
+                             ("positions", "末态站位"), ("hands", "左右手持物")):
+                v = h.get(k)
+                if isinstance(v, (list, tuple)):
+                    v = "、".join(str(x) for x in v)
+                L.append(f"| {label} | {str(v or '—').replace('|', '/')} |")
+            L.append("")
 
     # ---------- 台词总表 ----------
     L.append("## 台词总表")

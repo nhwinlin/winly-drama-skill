@@ -3,6 +3,16 @@
   "scene": "琴行教室",
   "fps": 24,
   "style": "The target video uses a realistic Chinese drama style with soft late-afternoon daylight coming from a tall window on the left wall, natural skin texture and low-contrast shadows.",
+
+  "_blocking_说明": "多段稿必填。五方位各绑一个固定物，全片只写一次。段内所有朝向、机位都对着这几个锚写，禁用画面左右与罗盘角度。出处：blocking-direction.md 四铁律。",
+  "blocking": {
+    "north": "the door frame set into the far wall",
+    "east": "the tall window and the patch of bright floor beneath it",
+    "south": "the wall behind the camera, holding a hand-drawn children's poster",
+    "west": "the wooden guitar rack leaning on the wall",
+    "center": "the old wooden stool and the black music stand beside it"
+  },
+
   "subjects": [
     {
       "tag": 1, "type": "Subject", "name": "Lin Zeye", "sid": "S1", "pics": [1],
@@ -34,7 +44,15 @@
       "id": 2,
       "seconds": 7.292,
       "appears": [1, 2, 3],
-      "desc": "<Subject 2> (S2) steps one pace inside <Subject 3> and stops beside the music stand, her left hand still holding the strap of a canvas bag on her shoulder. <Subject 1> (S1) stays seated on the same wooden stool with the guitar on his right thigh, his head turned toward her, both hands off the strings. <Subject 2> (S2) tilts her head slightly and says in a flat tired voice, <d>[Chinese] 楼下那个学生来了没有？</d> She closes her lips and shifts her weight to her other leg while the ceiling fan turns above her."
+      "desc": "<Subject 2> (S2) steps one pace inside <Subject 3> and stops beside the music stand, her left hand still holding the strap of a canvas bag on her shoulder. <Subject 1> (S1) stays seated on the same wooden stool with the guitar on his right thigh, his head turned toward her, both hands off the strings. <Subject 2> (S2) tilts her head slightly and says in a flat tired voice, <d>[Chinese] 楼下那个学生来了没有？</d> She closes her lips and shifts her weight to her other leg while the ceiling fan turns above her.",
+
+      "_handoff_说明": "段 2 起每段必写，四字段齐全，空手也要写空手。下一段开头直接照抄这四条，不要回头猜上一段结尾。出处：cross-segment-spatial-handoff.md §五。",
+      "handoff": {
+        "camera": "the lens stays low on the window side, looking across toward the doorway",
+        "anchors": ["the door frame in the far wall", "the tall window and its bright floor patch"],
+        "positions": "<Subject 1> seated on the wooden stool at centre, <Subject 2> standing one pace past the music stand, facing him",
+        "hands": "<Subject 1> holds nothing, both hands off the instrument; <Subject 2> right hand empty at her side, left hand on the bag strap"
+      }
     }
   ]
 }

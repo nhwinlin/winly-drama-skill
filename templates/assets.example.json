@@ -66,7 +66,24 @@
         "cashier counter"
       ],
 
-      "prompt": "Empty scene plate, no people. Interior of a small guitar teaching room in a Chinese southern city, 2020s, camera at seated eye level looking across the room toward one wall. A tall window lets in soft late-afternoon light and lays a bright patch across bare floor tiles. The walls are pale mint-green, plain and unmarked, with one hand-drawn children's poster taped up on them. An old wooden stool with a pale polished seat stands beside a black metal music stand holding an open sheet music. Floor tiles are bare and swept clean. Everything is indoors, wall meeting floor and ceiling, a closed room that ends at the far wall. Only the one poster hangs on the walls; every other surface stays bare. Photorealistic cinematic still, natural film grain, lived-in and slightly worn."
+      "prompt": "Empty scene plate, no people. Interior of a small guitar teaching room in a Chinese southern city, 2020s, camera at seated eye level looking across the room toward one wall. A tall window lets in soft late-afternoon light and lays a bright patch across bare floor tiles. The walls are pale mint-green, plain and unmarked, with one hand-drawn children's poster taped up on them. An old wooden stool with a pale polished seat stands beside a black metal music stand holding an open sheet music. Floor tiles are bare and swept clean. Everything is indoors, wall meeting floor and ceiling, a closed room that ends at the far wall. Only the one poster hangs on the walls; every other surface stays bare. Photorealistic cinematic still, natural film grain, lived-in and slightly worn.",
+
+      "_反打卡_说明": "单张母版只能拍到一面墙。凡剧本有推门进出、或段内要 180° 反打，就必须垫母版补一张反打盲区母版（160°~180°，守原焦段与逆光方向）。不需要反打就整个删掉。",
+      "reverse": {
+        "file": "S01-琴行-反打.png",
+        "prompt": "Empty scene plate, no people. The opposite side of the same small guitar teaching room, camera turned about 180 degrees to face the wall that was behind the lens before. A plain pale mint-green wall runs the full width, with a door frame set into it at one end and a bare patch of floor tiles in front. The tall window from the other side now sits at the far edge of the frame, its light coming from behind the camera and raking across the tiles. A closed wooden door fills the opening, handle on the near edge. Everything is indoors and plain."
+      }
+    },
+    {
+      "key": "P01",
+      "kind": "prop",
+      "file": "P01-木吉他.png",
+      "w": 2048,
+      "h": 1152,
+
+      "_道具单实例锁_说明": "kind=prop 必须写 file / prompt / state 三件。state 写 初始→中间→最终，无变化写 no state change。一张卡只对一件东西，不许两件道具共用一张图——共用就会被生成两个实例（桌上一个、手里一个）。道具图必须纯静物：不许有人、手、手持、剪影。",
+      "state": "no state change",
+      "prompt": "A single acoustic guitar standing upright, full body in frame, centered on a flat neutral matte grey background at 45 degrees. Natural spruce top with fine grain lines, rosewood fingerboard, six steel strings, three tuning pegs on the upper side of the headstock, a thin polish-worn patch on the body between the strings from years of playing. Slight edge wear on the body rim, a small scratch on the lower bout. Photorealistic product still, soft even light from above, no harsh shadow."
     }
   ]
 }

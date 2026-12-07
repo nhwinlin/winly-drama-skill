@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
 """
-check_scene.py —— 场景卡校验（P2 门 / P3 前置门）
+check_scene.py —— 资产卡校验（P2 门 / P3 前置门）
 
-守的是「这张场景卡，是不是这场戏的那个地方」。现有的校验只看帧数、槽号、
-主体编号、字数，没有一条管场景对不对，所以出过「琴房里跑出卷闸门」这种事。
+守的是「这张卡，是不是这场戏的那个地方、那件东西」。现有的校验只看帧数、槽号、
+主体编号、字数，没有一条管资产对不对，所以出过「琴房里跑出卷闸门」这种事。
 
-三层：
-  L1 清单完整性   scene 资产必须声明 place / view / must_have / must_not_have
+三层 + 道具/反打两支：
+  L1 清单完整性   scene 必须声明 place / view / must_have / must_not_have
+                  prop 必须声明 file / prompt / state（初始→中间→最终）
+                  声明 reverse 的场景必须有反打卡 prompt
   L2 提示词自洽   正向提示词里不许出现 must_not_have 的词（写了就等于明说要画）
                   不许有招牌/文字类的正向描述（AI 写中文必乱码）
-                  必须有空镜声明
+                  场景必须有空镜声明；道具必须纯静物（不许有人、手、手持）
+                  同一 key / file 不许重复（单实例锁，一物一卡）
   L3 分镜串景     storyboard 的 desc / cuts 里不许出现 must_not_have 的词
 
 用法：
@@ -30,6 +33,14 @@ import sys
 TEXT_WORDS = ("signboard", "shop sign", "lettering", "billboard", "neon sign",
               "lettered", "writing on", "chalkboard menu", "price tag", "logo")
 EMPTY_WORDS = ("empty scene", "no people", "no person", "empty room", "walls only")
+
+# 道具卡「不许有人手」：来源 sd-asset-engine/references/prop-template.md §一
+# 道具图是纯静物，出人、出手、出手持展示，模型就会在片里长第二只手
+PROP_HUMAN_WORDS = ("person", "people", "man", "woman", "human", "silhouette",
+                    "hand", "hands", "fingers", "arm", "arms", "palm", "wrist",
+                    "holding", "held up", "gripping", "wearing")
+# 道具必须有状态轨迹（无变化也要显式写"无状态变化"）
+STATE_NO_CHANGE = ("no state change", "no change", "无状态变化", "状态无变化")
 
 
 def load(p):
@@ -96,16 +107,19 @@ def main():
 
     spec = load(spec_file)
     scenes = [x for x in (spec.get("assets") or []) if (x.get("kind") or "") == "scene"]
+    props = [x for x in (spec.get("assets") or []) if (x.get("kind") or "") == "prop"]
 
     errs, warns = [], []
     print("=" * 74)
-    print("  场景卡校验 · %d 张场景" % len(scenes))
+    print("  资产卡校验 · %d 张场景 · %d 张道具" % (len(scenes), len(props)))
     print("  清单 %s" % os.path.basename(spec_file))
     print("=" * 74)
 
-    if not scenes:
-        print("\n× 清单里没有 kind=scene 的资产")
+    if not scenes and not props:
+        print("\n× 清单里没有 kind=scene 也没有 kind=prop 的资产")
         return 1
+
+    refs = os.path.join(root, spec.get("out_dir") or r"资产卡\_refs")
 
     bad_keys = []
     for x in scenes:
@@ -164,12 +178,85 @@ def main():
             print("  OK 有空镜声明")
 
         # 出图是否已落盘（只提示，不算错——先校验后出图是合法的顺序）
-        refs = os.path.join(root, spec.get("out_dir") or r"资产卡\_refs")
         fp = os.path.join(refs, x.get("file") or "")
         if x.get("file") and os.path.exists(fp):
             print("  图已落盘 %s" % x["file"])
         else:
             print("  图未落盘（先校验、后出图属正常）")
+
+        # L1b 反打盲区母版：单张场景卡拍不到的那面墙，必须补一张
+        rev = x.get("reverse")
+        if rev:
+            if not isinstance(rev, dict):
+                errs.append("%s 的 reverse 必须是对象（file + prompt）" % key)
+                bad_keys.append(key)
+            else:
+                if not rev.get("prompt"):
+                    errs.append("%s 声明了反打卡却没写 prompt（补不了那面墙）" % key)
+                    bad_keys.append(key)
+                rfp = os.path.join(refs, rev.get("file") or "")
+                if rev.get("file") and os.path.exists(rfp):
+                    print("  反打卡已落盘 %s" % rev["file"])
+                else:
+                    warns.append("%s 反打卡还没出：%s（180° 反打会拍到母版盲区墙）"
+                                 % (key, rev.get("file") or "(未命名)"))
+                    print("  ! 反打卡未落盘 %s" % (rev.get("file") or ""))
+        else:
+            print("  无反打卡声明（不需要 180° 反打可免）")
+
+    # ---------- 道具卡 ----------
+    for x in props:
+        key = x.get("key") or "?"
+        print("\n--- %s · %s ---" % (key, x.get("file") or "(无文件名)"))
+        p = x.get("prompt") or ""
+
+        # L1b-1 必填：file / prompt / state
+        miss = [k for k in ("file", "prompt", "state") if not x.get(k)]
+        if miss:
+            errs.append("%s 道具卡缺字段：%s（state 写 初始→中间→最终，无变化写 no state change）"
+                        % (key, miss))
+            bad_keys.append(key)
+
+        # L1b-2 单实例锁：同一件道具只许一张卡，key 与 file 不得重复
+        print("  状态     %s" % (x.get("state") or "(未填)"))
+
+        # L2p-1 道具图禁人、禁手、禁手持
+        badp = hits(p, PROP_HUMAN_WORDS, allow_negated=True)
+        if badp:
+            errs.append("%s 道具有人物/手部元素：%s（道具图必须纯静物，出人就长第二只手）"
+                        % (key, badp))
+            bad_keys.append(key)
+            print("  × 含人物或手 %s" % badp)
+        else:
+            print("  OK 纯静物无人物无手")
+
+        # L2p-2 道具不许写招牌文字
+        badt = hits(p, TEXT_WORDS, allow_negated=True)
+        if badt:
+            errs.append("%s 道具提示词带文字元素：%s（AI 写中文必镜像或乱码）" % (key, badt))
+            bad_keys.append(key)
+
+        fp = os.path.join(refs, x.get("file") or "")
+        if x.get("file") and os.path.exists(fp):
+            print("  图已落盘 %s" % x["file"])
+        else:
+            print("  图未落盘（先校验、后出图属正常）")
+
+    # 单实例锁：key / file 重复 = 同一件道具会被生成两个实例
+    seen_key, seen_file = {}, {}
+    for x in scenes + props:
+        k = x.get("key")
+        f = x.get("file")
+        if k:
+            seen_key[k] = seen_key.get(k, 0) + 1
+        if f:
+            seen_file[f] = seen_file.get(f, 0) + 1
+    for k, n in seen_key.items():
+        if n > 1:
+            errs.append("key %s 重复出现 %d 次（单实例锁：一物一卡）" % (k, n))
+    for f, n in seen_file.items():
+        if n > 1:
+            errs.append("file %s 被 %d 张卡共用（一物一卡，不许一张图当两件东西）" % (f, n))
 
     # L3 分镜串景
     if a.json:
@@ -204,7 +291,7 @@ def main():
     for w in warns:
         print("  W  %s" % w)
     if not errs and not warns:
-        print("  全绿：场景清单、提示词、分镜三层一致")
+        print("  全绿：场景四查、道具单实例锁、分镜串景三层一致")
     print("  错误 %d　提示 %d" % (len(errs), len(warns)))
     return 0 if not errs else 1
 

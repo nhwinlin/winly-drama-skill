@@ -1,15 +1,16 @@
 ---
 name: winly-drama
 description: |
-  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.2.0。本地 MiniMax H3 出片。
-  丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图（场景四查）→ 拆分镜（直出 v3 JSON）→
+  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.3.0。本地 MiniMax H3 出片。
+  丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图（场景四查 + 道具卡）→ 拆分镜（直出 v3 JSON）→
   前端机检 → 提交 ComfyUI 出片 → 后端抽帧质检。
   用于：Winly Drama / 出片 / 跑片 / 一条龙 / 丢小说进去 / 拆分镜 / 写剧本 / 改编成片 /
   低精度样片 / 分镜校验 / 场景校验 / 场景不对 / 内景出成街景 / 琴房里出现卷闸 / 招牌乱码 /
   角色漂 / 人物漂 / 对白被吞 / 一个镜头里多出一个人 /
-  资产图 / 人物卡 / 场景卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
+  道具一致性 / 道具漂 / 手里东西换手 / 段间站位漂 / 反打盲区 / 那把吉他变了 / 物件变样 /
+  资产图 / 人物卡 / 场景卡 / 道具卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.2.0
+version: 2.3.0
 agent_created: true
 ---
 
@@ -34,8 +35,8 @@ P0 立项锁  →  P1 剧本  →  P2 资产  →  P3 分镜  →  P4 前端校�
 |---|---|---|---|
 | **P0** 立项锁 | 用户的需求 | 锁台账（素材来源/画幅/段缝/画风） | 四项未锁 = 不开始 |
 | **P1** 剧本 | 小说原文 / 已有剧本 | 分集分场剧本 md | 台词体检不过 = 不进 P3 |
-| **P2** 资产 | 剧本里的人物场景 | `资产卡\_refs\` 下的图 | **场景四查不过 = 不进 P3**；主角卡缺失 = 不进 P5 |
-| **P3** 分镜 | 剧本 + 资产卡 | `storyboard-v3.json` | 帧数不在网格 = 不改 |
+| **P2** 资产 | 剧本里的人物 / 场景 / 关键道具 | `资产卡\_refs\` 下的图 | **场景四查不过 = 不进 P3**；**道具缺 state 或带人手 = 不进 P3**；主角卡缺失 = 不进 P5 |
+| **P3** 分镜 | 剧本 + 资产卡 | `storyboard-v3.json` | 帧数不在网格 = 不改；**多段缺 blocking / 段 2 起缺 handoff = 不改** |
 | **P4** 前端校验 | v3 JSON + 配置 | 校验报告（`E_*` 清零） | 有 E 级 = 不提交 |
 | **P5** 出片 | 配置 + 图 | `成片\*.mp4` | 三道锁不过 = 不跑 |
 | **P6** 后端质检 | 成片 | 质检报告 + 人工四看 | 叠影/响度不达标 = 回 P3 改 |
@@ -210,15 +211,52 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 
 `check_scene.py` 的 `TEXT_WORDS` 检查对 `no lettering` 这种否定式放行，对 `must_not_have` 的词**不放行**（连 `no shutter` 也报），就是为了逼你改成正向写法。
 
-### 三种卡
+### 四种卡
 
-| 类型 | 尺寸 | 要点 |
-|---|---|---|
-| 角色全身卡 | 2048² | 左全身正面 / 中侧身 / 右三个头视图（正、四分之三、后脑），每张视图服装一致，纯浅灰背景 |
-| 不露脸角色卡 | 2048² | 三格：背影肩线 / 双手特写 / 鞋子，任何一格都不出现正脸 |
-| 场景空镜 | 2048×1152 | 开头 `Empty scene plate, no people`，**四查字段写全**，收尾用正面句写干净（`the walls are plain and unmarked`），不写 `no text, no watermark` |
+| 类型 | `kind` | 尺寸 | 要点 |
+|---|---|---|---|
+| 角色全身卡 | `char` | 2048² | 左全身正面 / 中侧身 / 右三个头视图（正、四分之三、后脑），每张视图服装一致，纯浅灰背景 |
+| 不露脸角色卡 | `char` | 2048² | 三格：背影肩线 / 双手特写 / 鞋子，任何一格都不出现正脸 |
+| 场景空镜 | `scene` | 2048×1152 | 开头 `Empty scene plate, no people`，**四查字段写全**，收尾用正面句写干净（`the walls are plain and unmarked`），不写 `no text, no watermark` |
+| **道具静物** | `prop` | 2048×1152 | 一件东西一张卡、纯静物、**不许有人手**，必须写 `state`（初始→中间→最终，无变化写 `no state change`） |
 
 废片直接删，不用问。
+
+### 道具卡：一物一卡，单实例锁（V2.3.0 新增 · 出处 sd-asset-engine）
+
+**为什么加**：道具在分镜里没有独立身份时，只能靠 `desc` 里一句 `the guitar on his right thigh` 撑着。段与段之间没有第二份证据，模型就会给你换一把琴、或让同一件东西在桌上和手里各出现一个。治法是给它一张卡 + 一个锁。
+
+只有**承担证据、身份、秘密、转折**的物件才需要单独建卡（凶器、信件、遗物、那把特定的琴）；背景里的凳子、窗、海报属于场景 `must_have`，不建道具卡，否则槽位会被塞满。
+
+`kind=prop` 必写三件，缺一件 `check_scene.py` 直接 E：
+
+| 字段 | 写什么 | 不写的后果 |
+|---|---|---|
+| `file` | 一张卡只对一件东西 | 两件道具共用一张图 → 片里长成两个实例 |
+| `state` | `初始 → 中间 → 最终`，无变化写 `no state change` | 状态没法追踪，破损/换手/被拿走全看不见 |
+| `prompt` | 只写这件东西本身：材质、构件数量、磨损、颜色 | 写了人或手，模型就给你配一只手 |
+
+**单实例锁四条**（一条不满足，就会出"桌上一个、手里一个"）：
+
+1. **对应关系**：一物一卡一 key，不许一卡两物；
+2. **数量限制**：正文首次出现写清构件与数量（`three tuning pegs on the upper side`、`a row of six keys`），复数物件不许在后续段里变数；
+3. **用途限定**：这件东西在戏里只干一件事（写信的笔不拿去撬锁），换了用途就要显式写状态变化；
+4. **状态互斥**：破损与完好不许同时存在（同一段里不能既 `intact` 又 `chipped`）。
+
+`check_scene.py` 机检能抓的是 1、4 的写法痕迹（key/file 重复、prompt 里人手、state 缺失）；2、3 要靠写正文时自己守。
+
+### 反打盲区母版（V2.3.0 新增 · 出处 sd-asset-engine 图1B）
+
+一张场景卡只拍到一面墙。剧本一旦有**推门进出**、或段内要 **180° 反打**，那张卡的背面就是盲区——反打镜头里模型只能自由发挥，最典型的结果是"同一间琴房背面变成另一间房"。
+
+规矩：
+
+- 需要反打的场景，`assets.json` 里加 `reverse` 对象（`file` + `prompt`），跟母版**同一空间、同一焦段、同一光向**，机位转 **160°~180°**；
+- 反打卡也必须是空镜（`Empty scene plate, no people`），不许借机塞人物；
+- 母版与反打卡的 `must_have` 交叉项要一致（同一面墙、同一扇门），否则两张卡拼起来会跳；
+- 只需要正面戏的场景**不要建**反打卡，白出图白占槽。
+
+`check_scene.py` 会报「反打卡还没出」的 W；`gen_asset.py` 会拦「声明了 reverse 却没 prompt」的 E。
 
 ---
 
@@ -296,6 +334,42 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 
 控人数不靠喊数量。靠两件事：**只描述在场主体的动作**，以及**不给不在场的人挂参考图**。
 
+### 房间基准 `blocking`（V2.3.0 新增 · 多段必填）
+
+多段稿在顶层写一份房间基准，五方位各绑一个**固定物**，全片只写一次：
+
+```json
+"blocking": {
+  "north": "the door frame set into the far wall",
+  "east": "the tall window and the patch of bright floor beneath it",
+  "south": "the wall behind the camera, holding a hand-drawn children's poster",
+  "west": "the wooden guitar rack leaning on the wall",
+  "center": "the old wooden stool and the black music stand beside it"
+}
+```
+
+段内所有朝向、机位、走位都对着这五个锚写（`面向门口`、`背对窗`、`绕过谱架`），**不写画面左右、不写罗盘角度**。缺方位或整份没写 → `H-07` E；段 2 起正文一个固定物都没提到 → `W-09` W。
+
+### 末态交接快照 `handoff`（V2.3.0 新增 · 段 2 起必填）
+
+段 2 起每段末尾写四条，下一段 `00:00` 直接照抄，**不要回头去猜上一段结尾**：
+
+| 字段 | 写什么 |
+|---|---|
+| `camera` | 本段末机位在哪一侧 |
+| `anchors` | ≥2 个末态仍在画面里的固定可见锚 |
+| `positions` | 谁在哪、朝谁、坐还是站 |
+| `hands` | **左右手各拿什么，空手也要写空手** |
+
+`hands` 是这条的核心：出过"拧弦钮之后手里还攥着拨片"这种换手错误，靠回忆段 1 的正文根本记不住。缺任一字段 → `H-08` E。
+
+### 朝向四铁律（红线 1 的执行细则）
+
+1. **方位只绑固定物**——`at 40 degrees`、`frame left`、`画面右侧` 全部报 `F-04`，只许"面向门口 / 背对窗 / 绕过谱架"；
+2. **镜内朝向当场写死**——一个镜头里人物转身要写"朝她转了半圈"，不许只写"转身"；
+3. **刚性物理参照物优先**——门框、墙线、桌面边缘这类不会变形的参照物，比"左边一点"可靠；
+4. **强关联节点合并，不许碎段**——同一动作、同一轮对话、同一空间里的连贯走位，放同一段（段内用 `cuts` 切镜）；只有换空间、换时间、换人物组才断段。段越碎，交接快照越多，漂移面越大。
+
 ### 分镜里也别写场景禁物（V2.2.0 新增）
 
 `desc` 和 `cuts[].desc` 里出现的物件，必须是该场景 `must_have` 里的；场景 `must_not_have` 里的词一个都不许写。理由不是怕模型照字面画，而是**写了就等于在提示词里又点了一次菜**——参考图已经错了，文字再提一遍只会加固错误。
@@ -314,16 +388,21 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 
 ## 七、P4 前端校验（第一道检验）
 
-四道一起跑，全过才允许提交。
+五道一起跑，全过才允许提交。一条命令跑前三道：
+
+```powershell
+& $PY "$S\scripts\check_all.py" --project $P --json EP01-P1-琴行-v4.json
+```
 
 | 命令 | 查什么 | 通过标准 |
 |---|---|---|
-| `validate_storyboard.py <json>` | 帧数网格、单段上限、槽号、主体一致性、禁令词 | 0 违规 |
+| `validate_storyboard.py <json>` | 帧数网格、单段上限、槽号、主体一致性、禁令词、**房间基准 H-07、末态交接 H-08、罗盘/画面左右 F-04** | 0 违规 |
 | `mk_prompt.py <json>` | 组装六段式 + 官方格式校验 | `E_*` 清零 |
-| `check_scene.py --project <P> --json <json>` | 场景四查三层 + 分镜串景 | L1/L2/L3 无 E |
-| `run_ep.py --config <cfg> --project <P> --dry-run` | 三道锁 + 组装 + 双校验，**不提交** | 三道锁全过 |
+| `check_scene.py --project <P> --json <json>` | 场景四查三层 + **道具单实例锁 + 反打卡** + 分镜串景 | L1/L2/L3 无 E |
+| `run_ep.py --config <cfg> --project $P --dry-run` | 三道锁 + 组装 + 双校验，**不提交** | 三道锁全过 |
+| 人眼过一遍 `.md` | 段 2 起的交接快照对不对、手里东西有没有换手 | 逐段对得上 |
 
-**这一层查的是"稿子对不对"**：帧数、结构、槽号、字数、语法、**这个场景是不是这场戏那个地方**。查不出画面好不好看。
+**这一层查的是"稿子对不对"**：帧数、结构、槽号、字数、语法、这个场景是不是这场戏那个地方、这件东西是不是那件东西。查不出画面好不好看。
 
 ---
 
@@ -441,6 +520,11 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 | **琴房里出现卷闸和红招牌** | **场景卡自己就是街景**——提示词原文写着 `half-lowered corrugated metal roller shutter`、`the shop's faded metal sign`。分镜 `desc` 写得再内景，参考图是街景，模型就服从参考图 | 资产层改，不是改 prompt：给场景卡补 `place/view/must_have/must_not_have`，`check_scene.py` 过一遍，再走 `gen_asset.py` 重出。分镜 `desc` 里也别写禁物 |
 | 场景卡用错模型（招牌中文镜像乱码） | 该卡走的是 `CheckpointLoaderSimpleMultiGPU` + SDXL 写实模型 + `STAssetSheet`，不是 H3 | 场景卡一律 `gen_asset.py` 出，别混别的管线 |
 | 提示词写满了 `no text / no watermark` 还是出乱码 | H3 生图负向分支被 `ConditioningZeroOut` 清零，等于没有负向提示词 | 删掉否定句，用正面句写干净；禁物交给 `must_not_have` 拦 |
+| **段 2 起站位/朝向整体漂** | 段 2 的方位是相对**本段画面**写的，不是相对房间；且没有 `blocking` 就没有共同参照 | 顶层写 `blocking` 五方位，段内只绑固定物；`H-07` 会拦 |
+| **上一段结尾手里拿的东西下一段没了 / 换手了** | 只靠回忆上一段正文，`hands` 没落纸 | 段 2 起写 `handoff.hands`（左右手各拿什么，空手写空手）；`H-08` 会拦 |
+| **同一件道具在桌上一个、手里又一个** | 两件道具共用一张卡，或一件道具建了两张卡 | 单实例锁：一物一卡一 key，`check_scene.py` 查 key/file 重复 |
+| **反打镜头里房间像换了一间** | 单张场景卡只拍到一面墙，背面是盲区 | 需要反打的场景加 `reverse`（160°~180°，同焦段同光向），空镜、无人物 |
+| 道具图上多出一只手（片里也跟着多手） | 道具提示词里写了 `held in his hand` / `fingers on the neck` | 道具图只写物件本身；`check_scene.py` 报人/手即 E |
 
 ---
 
@@ -457,14 +541,17 @@ $PY = 'D:\comfyui_V10.3_整合版（绘世）\python\python.exe'
 & $PY "$S\scripts\gen_asset.py" --project $P --dry-run
 & $PY "$S\scripts\gen_asset.py" --project $P
 
-# 场景四查（清单 / 提示词 / 分镜串景）
+# 资产（场景四查 + 道具单实例锁 + 反打卡）
 & $PY "$S\scripts\check_scene.py" --project $P
 & $PY "$S\scripts\check_scene.py" --project $P --json "$P\剧本\EP01-P1-琴行-v4.json"
 
 # 分镜 → 人读稿
 & $PY "$S\scripts\render_md.py" "$P\剧本\EP01-P1-琴行-v3.json"
 
-# 前端校验
+# 一键前端校验（分镜硬规则 + 六段式组装 + 资产卡）
+& $PY "$S\scripts\check_all.py" --project $P --json EP01-P1-琴行-v4.json
+
+# 前端校验（逐道单独跑）
 & $PY "$S\scripts\validate_storyboard.py" "$P\剧本\EP01-P1-琴行-v3.json"
 & $PY "$S\scripts\mk_prompt.py" "$P\剧本\EP01-P1-琴行-v3.json"
 
@@ -593,6 +680,7 @@ git -C $S push
 
 | 版本 | 改了什么 |
 |---|---|
+| 2.3.0 | 融 A 档四条（出处漫剧老李 V8.2.0-SLIM，全部不依赖 Seedance）：① 分镜加顶层 `blocking` 房间基准 + 段 2 起 `handoff` 末态交接快照（`validate_storyboard.py` 新增 H-07 / H-08 / W-09）；② 禁罗盘角度与画面左右（新增 `COMPASS_BAN`，报 F-04）；③ `assets.json` 新增 `kind=prop` 与场景 `reverse`（道具单实例锁 + 反打盲区母版，`check_scene.py` 扩两支、`gen_asset.py` 自检同步）；④ 新增 `check_all.py` 一键跑三道门，P4 从四道门升为五道门；`render_md.py` 渲染房间基准与交接快照 |
 | 2.2.0 | 加「场景卡四查」：`assets.json` 的场景必须写 `place/view/must_have/must_not_have`；新增 `check_scene.py` 三层校验（清单完整性 / 提示词自洽 / 分镜串景）；`gen_asset.py` 提交前先跑自检，不过就一张都不提交；写明"H3 无负向提示词，否定句没用"；P4 从三道门升为四道门 |
 | 2.1.4 | 修 B 引擎输出链：补 `CreateVideo`→`SaveVideo`，成片改从 `finals\final_*.mp4` 取 |
 | 2.1.2 | `render_md.py` 支持展开 `cuts`，逐镜列切点与句数 |

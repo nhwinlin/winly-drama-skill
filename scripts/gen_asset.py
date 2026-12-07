@@ -131,33 +131,52 @@ def wait(pid, limit=900):
 
 
 def scene_preflight(assets):
-    """场景卡提交前自检：清单缺项、或正向提示词写了禁物，直接拦下不提交。
+    """资产卡提交前自检：场景清单缺项/写了禁物、道具缺状态或有手，直接拦下不提交。
 
-    出图一张要 20 秒，写完提示词就先拦，别等图出来才发现画错了地方。
+    出图一张要 20 秒，写完提示词就先拦，别等图出来才发现画错了地方、或道具图上多只手。
     """
     try:
         import check_scene as CS
     except Exception as e:
-        print("  ! 载入 check_scene 失败（%s），跳过场景自检" % e)
+        print("  ! 载入 check_scene 失败（%s），跳过资产自检" % e)
         return True
     bad = []
     for x in assets:
-        if (x.get("kind") or "") != "scene":
-            continue
+        kind = (x.get("kind") or "")
         key = x.get("key") or "?"
-        miss = [k for k in ("place", "view", "must_have", "must_not_have") if not x.get(k)]
-        if miss:
-            bad.append("%s 清单缺字段 %s（没有 must_not_have 等于不设防）" % (key, miss))
-            continue
-        hit = CS.hits(x.get("prompt") or "", x.get("must_not_have") or [])
-        if hit:
-            bad.append("%s 正向提示词写了禁物 %s（写了就等于点菜）" % (key, hit))
-            print("      正解：把这些东西从描述里删掉，用正面句子写清这个空间里有什么")
-        txt = CS.hits(x.get("prompt") or "", CS.TEXT_WORDS, allow_negated=True)
-        if txt:
-            bad.append("%s 正向提示词带文字元素 %s（AI 写中文必镜像或乱码）" % (key, txt))
+        prompt = x.get("prompt") or ""
+
+        if kind == "scene":
+            miss = [k for k in ("place", "view", "must_have", "must_not_have") if not x.get(k)]
+            if miss:
+                bad.append("%s 场景清单缺字段 %s（没有 must_not_have 等于不设防）" % (key, miss))
+                continue
+            hit = CS.hits(prompt, x.get("must_not_have") or [])
+            if hit:
+                bad.append("%s 正向提示词写了禁物 %s（写了就等于点菜）" % (key, hit))
+                print("      正解：把这些东西从描述里删掉，用正面句子写清这个空间里有什么")
+            txt = CS.hits(prompt, CS.TEXT_WORDS, allow_negated=True)
+            if txt:
+                bad.append("%s 正向提示词带文字元素 %s（AI 写中文必镜像或乱码）" % (key, txt))
+            rev = x.get("reverse")
+            if rev is not None and (not isinstance(rev, dict) or not rev.get("prompt")):
+                bad.append("%s 反打卡声明了但没 prompt（补不了那面墙）" % key)
+
+        elif kind == "prop":
+            miss = [k for k in ("file", "prompt", "state") if not x.get(k)]
+            if miss:
+                bad.append("%s 道具卡缺字段 %s（state 写初始→中间→最终，无变化写 no state change）"
+                           % (key, miss))
+                continue
+            hp = CS.hits(prompt, CS.PROP_HUMAN_WORDS, allow_negated=True)
+            if hp:
+                bad.append("%s 道具提示词带人物/手 %s（道具图必须纯静物，出人就长第二只手）" % (key, hp))
+                print("      正解：只写这件东西本身，人和手交给分镜去写")
+            txt = CS.hits(prompt, CS.TEXT_WORDS, allow_negated=True)
+            if txt:
+                bad.append("%s 道具提示词带文字元素 %s（AI 写中文必镜像或乱码）" % (key, txt))
     if bad:
-        print("\n== 场景自检 ==")
+        print("\n== 资产自检 ==")
         for b in bad:
             print("  × %s" % b)
         return False

@@ -241,6 +241,107 @@ def check_negative_presence(shots):
 
 
 # ==========================================================================
+# 三·五、跨段交接与朝向（V2.3.0 新增）
+# ==========================================================================
+
+ROOM_AXES = ["north", "east", "south", "west", "center"]
+HANDOFF_KEYS = ["camera", "anchors", "positions", "hands"]
+# W-09 比对用的噪词：这些词在正文里到处都是，命中不算"提到固定物"
+ANCHOR_STOP = set(("the", "and", "with", "its", "wall", "walls", "room", "floor",
+                   "one", "two", "beside", "behind", "under", "beneath", "near",
+                   "holding", "side", "patch"))
+
+# 罗盘角度与画面左右：前者模型不认，后者镜头一翻就反，两条都废掉
+COMPASS_BAN = [
+    (r"\b\d{1,3}\s*(?:degrees?|°)\b", "写了具体角度（罗盘度数模型不认，只会搅乱朝向）"),
+    (r"\b(?:frame|screen)\s*(?:left|right)\b", "写了 frame left / right（镜头一翻就反）"),
+    (r"\b(?:left|right)\s+of\s+(?:the\s+)?(?:frame|screen)\b", "写了 left / right of frame（镜头一翻就反）"),
+    (r"画(?:面)?\s*(?:左|右)(?:侧|边|方|下|上|前|后)", "写了画面左右方位（镜头一翻就反）"),
+    (r"(?:南|北|东|西)\s*偏\s*(?:东|南|西|北)?\s*\d", "写了罗盘偏角（模型不认）"),
+]
+
+
+def descs_of(sh):
+    """一段的所有正文（主 desc + cuts）。"""
+    return [sh.get("desc") or ""] + [c.get("desc") or "" for c in (sh.get("cuts") or [])]
+
+
+def check_compass(shots):
+    """禁罗盘角度与画面左右，只许绝对方位 + 固定物锚。
+
+    出处：short-drama-director/references/blocking-direction.md §★ 四铁律。
+    """
+    for s in shots:
+        sid = s.get("id")
+        for body in descs_of(s):
+            if not body:
+                continue
+            for pat, detail in COMPASS_BAN:
+                m = re.search(pat, body, re.I)
+                if m:
+                    add(ERROR, "F-04", "段%s" % sid,
+                        "%s：…%s…" % (detail, m.group(0)),
+                        "改成绑定本场固定物：面向门口 / 背对窗 / 身体朝她转了半圈")
+                    break
+
+
+def check_handoff(doc, shots):
+    """多段稿必须有房间基准，段 2 起必须有末态交接快照。
+
+    出处：short-drama-director/references/cross-segment-spatial-handoff.md §五。
+    段 2 起若靠回忆段 1 正文，极易把"谁站哪侧、手里拿什么"记串，
+    H3 又是 latent 直切，串味会原样拍进成片。
+    """
+    if len(shots) < 2:
+        return
+
+    b = doc.get("blocking")
+    if not isinstance(b, dict):
+        add(ERROR, "H-07", "整份",
+            "多段稿缺顶层 blocking（房间基准）",
+            "加 blocking：north/east/south/west/center 五个方位各绑一个固定物，"
+            "如 north=door frame, east=tall window")
+    else:
+        miss = [k for k in ROOM_AXES if not str(b.get(k) or "").strip()]
+        if miss:
+            add(ERROR, "H-07", "整份",
+                "房间基准缺方位：%s" % miss,
+                "五个方位都要绑固定物；缺一个，段 2 起的绝对方位就没有参照")
+
+    for s in shots[1:]:
+        sid = s.get("id")
+        h = s.get("handoff")
+        if not isinstance(h, dict):
+            add(ERROR, "H-08", "段%s" % sid,
+                "段 2 起缺 handoff 末态交接快照",
+                "加 handoff：camera / anchors(≥2 个固定可见锚) / positions / hands；"
+                "空手也要写空手")
+            continue
+        miss = [k for k in HANDOFF_KEYS if not h.get(k)]
+        if miss:
+            add(ERROR, "H-08", "段%s" % sid,
+                "交接快照缺字段：%s" % miss,
+                "四字段齐全才叫快照：camera（本段末机位侧）/anchors（固定可见锚）"
+                "/positions（末态站位）/hands（左右手持物）")
+
+    # W-09：段 2+ 正文一个本场固定物都没提到 → 空间锚可能断了
+    if isinstance(b, dict):
+        toks = set()
+        for k in ROOM_AXES:
+            v = str(b.get(k) or "")
+            for w in re.findall(r"[a-z\u4e00-\u9fff]{3,}", v.lower()):
+                if w not in ANCHOR_STOP:
+                    toks.add(w)
+        if toks:
+            for s in shots[1:]:
+                body = " ".join(descs_of(s)).lower()
+                if not any(t in body for t in toks):
+                    add(WARN, "W-09", "段%s" % (s.get("id")),
+                        "本段正文没提到任何本场固定物（门框/窗/桌/凳这类锚）",
+                        "把其中一个固定物写进第一镜，做绝对方位参照")
+
+
+# ==========================================================================
 # 四、F 系列：官方格式（v2.0 新增）
 # ==========================================================================
 
@@ -591,6 +692,8 @@ def main():
     check_negative_presence(shots)
     check_close_face(shots)
     check_one_action(shots)
+    check_compass(shots)
+    check_handoff(doc, shots)
 
     # 分镜 v3（结构化：subjects + shots[].desc）—— 官方格式交给 mk_prompt.py 组装后再校
     is_v3 = bool(doc.get("subjects")) and any("desc" in s for s in shots)
