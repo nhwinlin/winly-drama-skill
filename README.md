@@ -2,7 +2,7 @@
 
 Winly Drama — 本地 MiniMax H3 短剧出片生产线（剧本 → 分镜 → 资产图 → 成片 → 质检）
 
-当前版本 **V2.3.0**，七阶段：P0 立项锁 → P1 剧本 → P2 资产 → P3 分镜 → P4 前端校验 → P5 出片 → P6 后端质检。
+当前版本 **V2.5.0**，七阶段：P0 立项锁 → P1 剧本 → P2 资产 → P3 分镜 → P4 前端校验 → P5 出片 → P6 后端质检。
 
 ## 脚本
 
@@ -10,7 +10,7 @@ Winly Drama — 本地 MiniMax H3 短剧出片生产线（剧本 → 分镜 → 
 |---|---|
 | `scripts/run_ep.py` | 一集跑完：三道锁 + 组装 + 双校验 + 提交 ComfyUI |
 | `scripts/mk_prompt.py` | 分镜 JSON → 六段式提示词，走官方格式校验 |
-| `scripts/validate_storyboard.py` | 分镜硬规则（帧数网格、单段上下限、槽号、主体一致性、**房间基准 / 末态交接 / 方位禁令 / 道具锁 P-01~P-05 / 肢体归属**） |
+| `scripts/validate_storyboard.py` | 分镜硬规则（帧数网格、单段上下限、槽号、主体一致性、**房间基准 / 末态交接 / 方位禁令 / 道具锁 P-01~P-05 / 肢体归属 / 变化向量 P-06~P-07 / B-05 / W-15 / W-16**） |
 | `scripts/render_md.py` | JSON → 人读稿 md，展开段内 `cuts`，渲染房间基准与交接快照 |
 | `scripts/gen_asset.py` | 出角色卡 / 场景卡 / 道具卡（H3 生图权重，提交前跑资产自检） |
 | `scripts/check_scene.py` | **资产卡校验**：场景四查 / 道具单实例锁 / 反打卡 / 分镜串景 |
@@ -63,3 +63,5 @@ Winly Drama — 本地 MiniMax H3 短剧出片生产线（剧本 → 分镜 → 
 `vendor/manju-laoli/` 是 `lixiaoxiao9888-create/manju-laoli-skill`（V8.2.0-SLIM，HEAD `5b7befe`，MIT）的原样镜像，11 包 / 138 份 md / 3.8 MB，**只读**。
 
 它是"查证为什么"的资料库，不是流程主体：七阶段、六段式、v3 JSON、帧网格仍以本仓库为准。他的 5 条判据与我们物理冲突（七段式投喂、每镜标焦段、单段 30 秒、Seedance 模型锁、M0 不持有图），照抄会坏片——适用与不适用清单见 `SKILL.md` 第十七节，使用规矩见 `vendor/SOURCE.md`。
+
+

@@ -1,7 +1,7 @@
 ---
 name: winly-drama
 description: |
-  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.4.3。本地 MiniMax H3 出片。
+  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.5.0。本地 MiniMax H3 出片。
   丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图（场景四查 + 道具卡）→ 拆分镜（直出 v3 JSON）→
   前端机检 → 提交 ComfyUI 出片 → 后端抽帧质检。
   用于：Winly Drama / 出片 / 跑片 / 一条龙 / 丢小说进去 / 拆分镜 / 写剧本 / 改编成片 /
@@ -10,9 +10,10 @@ description: |
   道具没立卡 / 琴身不见了 / 只剩琴头 / 多出一只手 / 六指 / 多几条手臂 / 景别 / size / 语义核对 /
   角色漂 / 人物漂 / 对白被吞 / 一个镜头里多出一个人 /
   道具一致性 / 道具漂 / 手里东西换手 / 段间站位漂 / 反打盲区 / 那把吉他变了 / 物件变样 /
+  景别变化 / 段内推近 / 画框裁到哪 / 切镜裸代词 / 光照冲突 / 画面里出现招牌文字 /
   资产图 / 人物卡 / 场景卡 / 道具卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.4.3
+version: 2.5.0
 agent_created: true
 ---
 
@@ -385,9 +386,46 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 | `P-05` | 涉及道具或细节的 cut 没写 `size` | 违规 |
 | `W-12` | 写了 `size` 没写 `angle` | 提示 |
 
+V2.5.0 另加 `P-06` / `P-07` / `B-05` / `W-15` / `W-16`，见下面「变化向量」与「视觉三条」两节。
+
 **手部特写为什么按「片段」查**：段 7 原文是 `<Subject 2> says, <d>…。</d> His hand hangs there…`。标签和手之间隔着一句台词，模型接不住那个 `His`，就自己造了一只属于"没人"的手。所以台词 `</d>` 后面换指代时，必须重新写一次 `<Subject n>`。
 
 `summary` 也会自动补一句肢体归属（`cast_guard`，可手写覆盖）：`Every hand, arm and limb visible in the frame belongs to one of the people named above, attached to a shoulder and a body that is also in the frame.`
+
+### 变化向量 `shots[].size` + 每镜重挂锚（V2.5.0 · 出处 OpenMontage / Seedance 官方指南）
+
+两个来源，解决的是同一类问题——**这一镜自己说不清，模型就自己编**：
+
+1. **OpenMontage `cinematic/scene-director` 的 5-aspect 骨架**，Spatial 槽原文：`shot size + position-in-frame + depth (FG/MG/BG) + camera-height-relative; and how those CHANGE across the beat`。最后半句是重点：**画面在段内怎么变，必须写出来**。我们原来每段只描述一个静态画面，一个 7 秒段里镜头从全身收到近景，这件事一个字没有，模型自己决定裁到哪——13 秒琴身整块出框就是这个原因。
+2. **Seedance 官方提示词指南**：`Repeat identity verbatim across every shot`——模型把每个 `Shot` 都当成冷启动，`His` / `the same man` / 代词一律接不住。这是 47 秒凭空长手的第二个成因（第一个是 P-04 那条没绑主体）。
+
+**所以段级要写 `size`**：
+
+```json
+{"id": 4, "seconds": 7.292, "size": "full", "appears": [1,2,3,4],
+ "desc": "...",
+ "cuts": [{"after": 3.5, "size": "insert", "angle": "eye", "desc": "..."}]}
+```
+
+`size` 六档与 cut 的 `size` 同一套。`mk_prompt.build_framing_change()` 读出「首镜 → 末镜」的链路，自动生成一句变化句，插在道具锚之后、`[Shot 1]` 之前：
+
+> The frame starts on a full shot cutting below the feet and tightens to a tight insert shot on the object being handled over the segment: the camera pushes in with small amplitude at slow speed, and whatever is being handled stays whole inside the frame while it happens.
+
+跳一档写成 `the frame closes in slightly`；反过来是 `opens out … the camera pulls back`；先收后回写成 `moves in to … and comes back to … by the end`。**没写段级 `size` 就生成不出来**，这是 `P-07` 要催的东西。
+
+**每镜重挂锚**：一个 `cuts[]` 的 `desc` 不许用人称代词开头（`His` / `Her` / `He` / `They`）。写 `<Subject 2> (S2) keeps his right hand hanging over the strings…`，不要写 `His hand hangs there…`。`P-06` 直接拦。
+
+### 视觉三条：光照冲突 / 画面内文字 / 切镜过量（V2.5.0 · 出处 Seedance「What to avoid」）
+
+| 规则 | 查什么 | 级别 |
+|---|---|---|
+| `P-06` | 切镜第一句以人称代词开头，同句没有 `<Subject n>`（肢体句由 `P-04` 管，此处不重复报） | 违规 |
+| `P-07` | 切镜都写了 `size`，段级没写——首镜景别缺，变化链路算不出来 | 提示 |
+| `B-05` | 段内镜头数超过 `max(2, 秒数/4)`（v3 稿原来没有这条，老格式的 `B-01` 只看 `text` 字段） | 提示 |
+| `W-15` | 同一镜里光照冲突（`sunlight` vs `neon` / `at night` 之类同时出现）——模型只取一个，另一个白写 | 提示 |
+| `W-16` | 正文要求画面出现可读文字（`sign … says`、`text on the wall`、`写着`）——横版模型烧成糊块或乱码 | 提示 |
+
+`W-17`（单句 `and` 链 4 段以上动作）试过，**实测误报率太高**：正常叙述里 `and` 连并列名词，一镜 4 句的稿子几乎每段都中。密度问题交给 `W_BEAT_DENSE` 与 `B-05`，这条不启用。
 
 ### 三大红线
 
@@ -632,6 +670,10 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 | 图都出完了才发现"分镜挂了 4 张、配置只有 3 条" | 槽位一致性原先要到 `run_ep.prep_refs` 才查 | `check_scene.py` 的 L4（带 `--config`）在 P4 就拦 |
 | **重跑只用 5 分钟就报 success，画面却是旧的** | 采样器认了同名存档目录里的 `seg_*.pt` / `finals\seg_*.mp4` 缓存，只重拼 final，段文件 mtime 没变 | 2.4.2 每次自动用 `<project_dir>_<时间戳>` 独占目录，出片后回读段文件 mtime，旧了报退出码 4；要续跑加 `--resume` |
 | **参考图是干净内景，片里还是冒卷帘门/招牌** | `blocking` 只进了校验，没进提示词；房间只靠 subject 定义一句模糊描述，模型按"临街琴行"先验自搭 | 2.4.2 `build_room_anchor()` 把五方位编译成一句房间锚插进每段 `detailed_description`；同时把墙面写成"四面闭合、转角不断"的正面句 |
+| **一个段里镜头推近了，主体就被裁掉一半（吉他只剩琴头）** | 段内从全身收到近景这件事提示词里一个字没有，模型自己决定裁到哪；也就是"只有静态画面，没有变化过程" | 2.5.0 给每段写 `size`（首镜景别），`build_framing_change()` 自动生成「The frame starts on … and tightens to …」整句；缺段级 `size` 报 `P-07` |
+| **切镜第一句用 `His` / `He` 开头，人就长歪、手凭空出现** | 模型把每个 `Shot` 当冷启动，代词和"同一个人"它接不住 | 2.5.0 `P-06` 拦；每镜重挂 `<Subject n>`，或把该动作并回上一句带标签的话 |
+| **一镜里又写窗光又写霓虹，出来只有一种光** | 冲突光照模型只取一个，另一条等于白写 | 2.5.0 `W-15`；一镜锁死一个光源 |
+| **要求画面出现招牌字/门牌字，出来是糊块** | 横版模型烧不准可读文字 | 2.5.0 `W-16`；文字交给后期，画面只写形状与位置 |
 
 ---
 
@@ -795,6 +837,7 @@ git -C $S push
 
 | 版本 | 改了什么 |
 |---|---|
+| 2.5.0 | 评估 GitHub `OpenMontageInc/OpenMontage`（86k★，AGPL-3.0，**只借方法论不 vendor**）后融 A 档三件，全部落在提示词层与校验层：① **变化向量**——v3 稿新增段级 `shots[].size`（六档同 cut），`mk_prompt.build_framing_change()` 把「首镜 → 末镜」链路编译成一句变化句插入提示词（`The frame starts on a full shot … and tightens to a tight insert shot …the camera pushes in with small amplitude at slow speed, and whatever is being handled stays whole inside the frame while it happens.`），跳一档/反向/先收后回各有写法；出处是 OpenMontage 5-aspect 骨架 Spatial 槽的 `how those CHANGE across the beat`，治 13 秒琴身被裁。② **每镜重挂锚**——`P-06` 拦「切镜第一句以人称代词开头、同句没有 `<Subject n>`」，出处 Seedance 指南「模型把每个 Shot 当冷启动，代词接不住」，与 `P-04` 分工（肢体句归 P-04，不重复报），治 47 秒凭空长手。③ **视觉三条**——`P-07`（切镜有 size 段级没写，变化链路算不出）、`B-05`（v3 稿段内镜头数超 `max(2,秒/4)`，原来只有老格式的 `B-01` 管）、`W-15`（同镜光照冲突，模型只取一个）、`W-16`（正文要求画面出现可读文字，横版模型烧成糊块）。`W-17`（单句 and 链）实测误报太多，明确不启用。实测：正例 0 违规 4 提示、官方八项全绿；三负例分别命中 `P-06` / `W-15` / `W-16`；旧稿 v4 仍 14 条红（P-01 9 / P-04 1 / P-05 4），行为无回归 |
 | 2.4.3 | 补两处「技术检满分、画面全错」：① **道具升格为主体**——v3 稿新增 `props`（tag/name/sid/pics/desc/hold/retention），`mk_prompt` 把 `hold` 编译成逐段下发的道具锚（"stays fully inside the frame from the first frame to the last… shown at its full size"），`build_retention` 对 Prop 换默认保留句；新增 `P-01`（用了道具没立卡 / 立了卡本段 `appears` 没带）、`P-02`（出场但没写谁持怎么持在哪）、`P-03`（极近细节句没配 insert/close）② **切镜景别进 schema**——`cuts[].size`（wide/full/medium/mcu/close/insert）编译成「术语 + 裁切线」，`cuts[].angle`（eye/low/high/ots/window/behind），新增 `P-05`（涉及道具或细节的 cut 没写 size）、`W-12`（没写 angle）③ **肢体归属**——`P-04` 按「片段」（句 + `</d>` 台词尾切开）查：肢体特写片段里没有 `<Subject n>` 就报，`W-13` 兜常驻特征（callus/knuckle/forearm）；`summary` 自动补 `cast_guard`（每条手臂都接在肩上）④ 新增 **`qc_semantic.py`** 语义核对表（每段首/中/尾 3 帧 + 三问清单），`run_ep` 成片后自动调用，且明说「这张表不看，不许说成片过了」 |
 | 2.4.2 | 修两处「报成功但画面没变 / 参考图再好也白搭」：① `run_ep.py` 加**存档目录独占**（默认 `<project_dir>_<YYYYmmdd-HHMMSS>`，`--resume` 才复用老目录）+ **分段新产校验**（`seg_*.mp4` 有任一段 mtime 早于提交时刻、或段数不足，打「这次没有真正重渲」并退出码 4）——起因是 SequenceForge 复用同目录旧分段缓存（`seg_*.pt` / `finals\seg_*.mp4`）、只重拼 final 就回 success，整片"重跑"4 分 56 秒，分段全是上一轮的；② `mk_prompt.py` 新增 `build_room_anchor()`，把顶层 `blocking` 五方位编译成正向房间锚句、接在 `style` 后逐段下发——起因是 `blocking` 原来只喂校验器，提示词里房间只有一句模糊描述，模型按"临街琴行门面"先验自搭卷帘门＋红招牌，参考图顶不住 |
 | 2.4.1 | 修四处「校验躲在假的绿灯后面」：① `validate_storyboard.py` 的 v3 分支改为**代跑官方六段式 8 项**（原来只甩一句"请跑 mk_prompt"，然后照样输出"可以提交"），跑不起来时退出码 3 不算绿；② `mk_prompt.py --check` 在官方校验器没载入时改报**退出码 2**（原来 `errs_total` 恒 0 会报"全部段落通过"）；③ `run_ep.py` 改成**稿子先校、环境后锁**，且校验 A 固定用 skill 自己的 `scripts\validate_storyboard.py`（原来用 `SCRIPTS` 变量指向作品目录，跑的是那里的旧副本）；④ `check_scene.py` 新增 **L4 槽位一致**（分镜 `<Picture k>` ↔ 配置 refs ↔ 图在盘上，含 `_refs`/`定稿` 双目录回落），`check_all.py` 增加第 4 道 `run_ep --dry-run`（带 `--config` 才跑）并改掉"全绿就可以进 P5"的话术 |

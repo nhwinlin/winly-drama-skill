@@ -155,6 +155,53 @@ def build_shot_prefix(cut):
     return " ".join(bits) + ": "
 
 
+# ---- 段内景别链路 → 变化向量（V2.5.0）----
+# 出处：OpenMontage cinematic/scene-director 的 5-aspect 骨架，Spatial 槽原文是
+#   "shot size + position-in-frame + depth (FG/MG/BG) + camera-height-relative;
+#    and how those CHANGE across the beat"
+# 病灶：我们每段只描述一个静态画面，段内从全身收到近景这件事一个字都没写，
+#       模型自己决定裁到哪——实测 13 秒那一段把整把吉他裁得只剩琴头。
+SIZE_ORDER = ["wide", "full", "medium", "mcu", "close", "insert"]
+
+
+def size_rank(v):
+    v = (v or "").strip().lower()
+    return SIZE_ORDER.index(v) if v in SIZE_ORDER else None
+
+
+def build_framing_change(shot):
+    """把本段 size 链路（段级 size + 各 cut 的 size）编译成一句变化句。
+
+    只在确实出现两档以上景别时生成；链路算不出来（没写 size）就返回空串。
+    """
+    seq = []
+    r0 = size_rank(shot.get("size"))
+    if r0 is not None:
+        seq.append(r0)
+    for c in (shot.get("cuts") or []):
+        r = size_rank(c.get("size"))
+        if r is not None:
+            seq.append(r)
+    if len(seq) < 2 or max(seq) == min(seq):
+        return ""
+    a, b = seq[0], seq[-1]
+    head, tail = SHOT_SIZE[SIZE_ORDER[a]], SHOT_SIZE[SIZE_ORDER[b]]
+    if b > a:
+        verb = "tightens"
+        move = ("the camera pushes in with small amplitude at slow speed"
+                if b - a >= 2 else "the frame closes in slightly")
+        return ("The frame starts on %s and %s to %s over the segment: %s, and whatever is being "
+                "handled stays whole inside the frame while it happens." % (head, verb, tail, move))
+    if b < a:
+        return ("The frame starts on %s and opens out to %s over the segment: the camera pulls back "
+                "with small amplitude at slow speed, and whatever is being handled stays whole "
+                "inside the frame while it happens." % (head, tail))
+    top = max(seq)
+    return ("The frame moves in to %s in the middle of the segment and comes back to %s by the end: "
+            "whatever is being handled stays whole inside the frame the whole time."
+            % (SHOT_SIZE[SIZE_ORDER[top]], head))
+
+
 def build_prop_anchor(doc):
     """把道具持有关系编译成一句固定锚（V2.4.3）。
 
@@ -222,8 +269,10 @@ def build_detailed(doc, shots, single=None):
     if prop:
         parts.append(prop)
 
-    def emit(body, cuts, start, idx):
+    def emit(body, cuts, start, idx, change=""):
         """把一段（主 desc + cuts）拍成 [Shot n] 序列，返回下一个 Shot 序号。"""
+        if change:
+            parts.append(change)
         body = (body or "").strip()
         if body:
             parts.append("[Shot %d] %s" % (idx, body))
@@ -238,15 +287,18 @@ def build_detailed(doc, shots, single=None):
         return idx
 
     if single is not None:
-        emit(single.get("desc"), single.get("cuts"), 0, 1)
+        emit(single.get("desc"), single.get("cuts"), 0, 1, build_framing_change(single))
         return "\n".join(parts)
 
     idx = 1
     cursor = 0
     for sh in shots:
+        ch = build_framing_change(sh)
         if sh.get("cuts"):
-            idx = emit(sh.get("desc"), sh.get("cuts"), cursor, idx)
+            idx = emit(sh.get("desc"), sh.get("cuts"), cursor, idx, ch)
         else:
+            if ch:
+                parts.append(ch)
             body = (sh.get("desc") or "").strip()
             if idx == 1:
                 parts.append("[Shot 1] " + body)
@@ -429,6 +481,15 @@ cuts[].size / angle（V2.4.3）：
     size  wide | full | medium | mcu | close | insert
     angle eye | low | high | ots | window | behind
     不写 = 交给模型自己推景别，细节句会被推成极近特写，全尺寸道具必然出框。
+
+shots[].size（V2.5.0）：
+    本段首镜的景别（同一套六档）。写了它，mk_prompt 才能把「首镜什么景别 → 末镜什么景别」
+    编译成一句变化句插进正文；不写就只能从第一个 cut 算，首镜景别缺失，变化链路算不出来。
+    变化句长这样：
+      The frame starts on a medium shot cutting at waist height and tightens to a medium
+      close-up cutting at chest height over the segment: the camera pushes in with small
+      amplitude at slow speed, and whatever is being handled stays whole inside the frame
+      while it happens.
 """
 
 if __name__ == "__main__":

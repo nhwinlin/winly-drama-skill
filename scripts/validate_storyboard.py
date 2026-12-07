@@ -561,6 +561,103 @@ def check_props(doc, shots):
                     "加 angle：eye|low|high|ots|window|behind；不写时段间机位靠模型猜，容易越轴")
 
 
+# ==========================================================================
+# 三·七、视觉三条（V2.5.0 新增）
+# ==========================================================================
+#
+# 出处：OpenMontage skills/creative/prompting/seedance-prompting.md
+#   ①「Repeat identity verbatim across every shot」——模型把每个 Shot 当冷启动，
+#     代词和「the same character」它接不住；这是 47 秒凭空长手的第二个成因。
+#   ②「What to avoid」三行：一镜四件以上并发动作 / 画面内可读文字 / 冲突光照。
+#
+# 为什么单开一组而不是并进 P 系列：
+#   P 系列查的是「东西有没有卡、有没有归属」，这组查的是「这一镜本身说不说得清」。
+
+PRONOUN_START = re.compile(r"^\s*(his|her|he|she|him|hers|they|their|them)\b", re.I)
+
+LIGHT_BRIGHT = ["sunlight", "daylight", "bright", "sunny", "morning light",
+                "afternoon light", "backlit by the window", "sun on the floor"]
+LIGHT_DARK = ["neon", "at night", "midnight", "darkness", "in the dark",
+              "dim light", "low light", "shadowy", "unlit"]
+
+TEXT_IN_FRAME = [
+    (r"\bsign\b[^.]{0,40}?\b(?:reads|says)\b", "画面要出现可读招牌"),
+    (r"\b(?:banner|poster|label|card|notice)\b[^.]{0,40}?\b(?:reads|says)\b", "画面要出现可读文字"),
+    (r"\btext\s+on\s+(?:the\s+)?(?:screen|wall|paper|board|poster)\b", "画面要出现可读文字"),
+    (r"\breading\s+[\"“]", "画面要出现可读文字"),
+    (r"写着|字样|贴着.{0,8}字", "画面要出现可读中文"),
+]
+
+AND_CHAIN = re.compile(r"\band\b", re.I)
+# W-17（单句 and 链）实测误报率太高：正常叙述里 and 连并列名词/形容词，
+# 一镜 4 句的稿子几乎每段都会中——这类密度问题已由 W_BEAT_DENSE 与 B-05 管，故不启用。
+AND_CHAIN = None
+
+
+def check_v3_visual(doc, shots):
+    """P-06 切镜裸代词 / P-07 段级 size 缺失 / B-05 段内切镜过量 / W-15 冲突光照 / W-16 可读文字 / W-17 单句动作堆叠。"""
+    for s in shots:
+        sid = s.get("id")
+        sec = float(s.get("seconds") or 0)
+        cuts = s.get("cuts") or []
+        bodies = [("主镜", s.get("desc") or "")]
+        bodies += [("切镜%ss" % c.get("after"), c.get("desc") or "") for c in cuts]
+
+        # P-06：切镜第一句以人称代词开头，前面没有 <Subject n>
+        for c in cuts:
+            d = (c.get("desc") or "").strip()
+            if not d:
+                continue
+            parts = sentences(d)
+            first = parts[0] if parts else d
+            if not PRONOUN_START.match(first):
+                continue
+            if re.search(r"<\s*Subject\s*\d+\s*>", first):
+                continue
+            if any(w in first.lower() for w in STRONG_LIMB):
+                continue  # 肢体句 P-04 已经报过，不重复
+            add(ERROR, "P-06", "段%s 切镜%ss" % (sid, c.get("after")),
+                "切镜第一句以人称代词开头，前面没有 <Subject n>：…%s…" % first[:90],
+                "重挂身份锚，如「<Subject 2> (S2) keeps his right hand hanging over the strings…」；"
+                "模型把每个 Shot 当冷启动，His / the same man 这类指代它接不住")
+
+        # P-07：切镜都写了 size，段级却没写 —— 首镜景别缺，变化链路算不出来
+        if cuts and not (s.get("size") or "").strip():
+            if all((c.get("size") or "").strip() for c in cuts):
+                add(WARN, "P-07", "段%s" % sid,
+                    "切镜都写了景别，但段级没写 size：首镜是什么景别不知道，段内从哪收到哪算不出来",
+                    "给本段加 size（wide|full|medium|mcu|close|insert）；"
+                    "mk_prompt 会把「The frame starts on … and tightens to …」整句补进提示词")
+
+        # B-05：段内切镜过量（v3 稿原来没有这条，老格式的 B-01 只看 text 字段）
+        n_shot = 1 + len(cuts)
+        if n_shot > max(2, int(sec / 4)):
+            add(WARN, "B-05", "段%s" % sid,
+                "%.1f 秒内塞了 %d 个镜头" % (sec, n_shot),
+                "一段只留一个主要动作；密到这一步，动作一致性会崩，删一个动作或挪到下一段")
+
+        # W-15 / W-16 / W-17：逐镜正文
+        for where, body in bodies:
+            if not body:
+                continue
+            low = body.lower()
+
+            hit_b = [w for w in LIGHT_BRIGHT if w in low]
+            hit_d = [w for w in LIGHT_DARK if w in low]
+            if hit_b and hit_d:
+                add(WARN, "W-15", "段%s %s" % (sid, where),
+                    "同一镜里光照冲突（%s vs %s）：模型只会取一个，另一个等于白写" % (hit_b[0], hit_d[0]),
+                    "锁死一个光源：要么全窗光，要么全是暗部，别在一镜里两头押")
+
+            for pat, what in TEXT_IN_FRAME:
+                m = re.search(pat, body, re.I)
+                if m:
+                    add(WARN, "W-16", "段%s %s" % (sid, where),
+                        "%s（…%s…）：横版模型烧不准可读字，会糊成色块或乱码" % (what, m.group(0)[:40]),
+                        "文字交给后期字幕/贴图；画面里只写形状和位置，别要求它认得出来")
+                    break
+
+
 def check_official_fields(shots, doc=None):
     """F-01：按模式分流。挂参考图 = Ref2VA 六段式；纯文生 = T2VA 三字段。"""
     d = doc or {}
@@ -948,6 +1045,7 @@ def main():
     check_handoff(doc, shots)
     if any("desc" in s for s in shots):
         check_props(doc, shots)
+        check_v3_visual(doc, shots)
 
     # 分镜 v3（结构化：subjects + shots[].desc）—— 官方 8 项在脚本内代跑，不再甩锅
     is_v3 = bool(doc.get("subjects")) and any("desc" in s for s in shots)
