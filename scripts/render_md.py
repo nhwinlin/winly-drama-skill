@@ -4,6 +4,7 @@
 render_md.py —— 把 storyboard-v3.json 渲染成人读分镜稿 (markdown)
 
 v3 JSON 是唯一真相；这份 md 只是渲染产物，改稿请改 JSON 再重渲染。
+支持段内切镜（shots[].cuts）：一段会被渲染成「镜 1 / 镜 2 …」，各带切点与句数。
 
 用法:
     python render_md.py <storyboard.json> [--out <输出.md>] [--no-style]
@@ -18,6 +19,7 @@ import sys
 from pathlib import Path
 
 DIALOG_RE = re.compile(r"<d>\s*\[Chinese\]\s*(.*?)\s*</d>", re.S)
+SENT_RE = re.compile(r"[.!?。！？]+")
 
 
 def load(p: Path):
@@ -27,6 +29,21 @@ def load(p: Path):
 
 def frames_of(seconds: float, fps: int) -> int:
     return int(round(float(seconds) * fps))
+
+
+def legal_frames(seconds: float, fps: int = 24) -> int:
+    """把秒数吸附到 17k+5 帧网格（与 mk_prompt.legal_frames 同规则）。"""
+    n = int(round(float(seconds) * fps))
+    if n <= 5:
+        return 5
+    k = int(round((n - 5) / 17.0))
+    return 17 * k + 5
+
+
+def mmss(sec: float) -> str:
+    m = int(sec // 60)
+    s = sec - m * 60
+    return "%02d:%06.3f" % (m, s)
 
 
 def grid_ok(frames: int) -> bool:
@@ -42,6 +59,22 @@ def word_count(text: str) -> int:
     return en + zh // 2
 
 
+def sent_count(text: str) -> int:
+    """官方 W_BEAT_DENSE 口径：按 [.!?。！？] 切句，台词标点也计入。"""
+    return len([p for p in SENT_RE.split(text or "") if p.strip()])
+
+
+def shot_units(sh: dict, fps: int):
+    """把一段展开成 [(镜号, 起始秒, 正文), ...]；无 cuts 时只有镜 1。"""
+    desc = sh.get("desc", "") or ""
+    units = [(1, 0.0, desc)]
+    cursor = 0.0
+    for j, c in enumerate(sh.get("cuts") or [], 2):
+        cursor += legal_frames(c.get("after") or 0, fps) / float(fps)
+        units.append((j, cursor, c.get("desc", "") or ""))
+    return units
+
+
 def render(data: dict, show_style: bool = True) -> str:
     fps = int(data.get("fps", 24) or 24)
     shots = data.get("shots", []) or []
@@ -49,6 +82,7 @@ def render(data: dict, show_style: bool = True) -> str:
 
     total_sec = sum(float(s.get("seconds", 0) or 0) for s in shots)
     total_frames = sum(frames_of(s.get("seconds", 0), fps) for s in shots)
+    total_units = sum(len(shot_units(s, fps)) for s in shots)
 
     L = []
     proj = data.get("project", "(未命名)")
@@ -64,6 +98,7 @@ def render(data: dict, show_style: bool = True) -> str:
     L.append("| 项 | 值 |")
     L.append("|---|---|")
     L.append(f"| 段数 | {len(shots)} |")
+    L.append(f"| 镜数（段内切镜已展开） | {total_units} |")
     L.append(f"| 总时长 | {total_sec:.3f} 秒 |")
     L.append(f"| 总帧数 | {total_frames} 帧 @ {fps}fps |")
     L.append(f"| 主体数 | {len(subjects)} |")
@@ -122,27 +157,38 @@ def render(data: dict, show_style: bool = True) -> str:
         sec = float(sh.get("seconds", 0) or 0)
         fr = frames_of(sec, fps)
         appears = sh.get("appears") or []
-        desc = sh.get("desc", "") or ""
-        wc = word_count(desc)
-        dlg = DIALOG_RE.findall(desc)
+        units = shot_units(sh, fps)
+        whole = " ".join(u[2] for u in units)
+        wc = word_count(whole)
+        nshot = len(units)
 
         flag = "" if grid_ok(fr) else "  ⚠️ 不在 17k+5 网格"
-        L.append(f"### 第 {sid} 段 · {sec:.3f} 秒 · {fr} 帧 · 出场 {appears}{flag}")
+        tail = f" · {nshot} 镜" if nshot > 1 else ""
+        L.append(f"### 第 {sid} 段 · {sec:.3f} 秒 · {fr} 帧 · 出场 {appears}{tail}{flag}")
         L.append("")
-        L.append(f"字数约 {wc} 词（7.29 秒段参考区间 146–510）")
-        L.append("")
-        L.append("```text")
-        L.append(desc.strip())
-        L.append("```")
+        L.append(f"整段约 {wc} 词（7.29 秒段参考区间 146–510）")
         L.append("")
 
-        if dlg:
-            L.append(f"**本段台词 {len(dlg)} 句**")
+        for k, (no, start, body) in enumerate(units):
+            cnt = sent_count(body)
+            warn = "　⚠️ 超 4 句，会报 W_BEAT_DENSE" if cnt > 4 else ""
+            if nshot > 1:
+                at = f" · 切点 {mmss(start)}" if k > 0 else " · 起 00:00.000"
+                L.append(f"**镜 {no}**{at} · {cnt} 句{warn}")
+            else:
+                L.append(f"{cnt} 句{warn}")
             L.append("")
-            for d in dlg:
-                L.append(f"- 「{d.strip()}」")
-                all_dialog.append((sid, d.strip()))
+            L.append("```text")
+            L.append(body.strip())
+            L.append("```")
             L.append("")
+
+            dlg = DIALOG_RE.findall(body)
+            if dlg:
+                for d in dlg:
+                    L.append(f"- 「{d.strip()}」")
+                    all_dialog.append((sid, no, d.strip()))
+                L.append("")
 
     # ---------- 台词总表 ----------
     L.append("## 台词总表")
@@ -150,10 +196,10 @@ def render(data: dict, show_style: bool = True) -> str:
     if all_dialog:
         L.append(f"共 {len(all_dialog)} 句。")
         L.append("")
-        L.append("| 段 | 台词 |")
-        L.append("|---|---|")
-        for sid, d in all_dialog:
-            L.append(f"| {sid} | {d} |")
+        L.append("| 段 | 镜 | 台词 |")
+        L.append("|---|---|---|")
+        for sid, no, d in all_dialog:
+            L.append(f"| {sid} | {no} | {d} |")
     else:
         L.append("本场无台词。")
     L.append("")
@@ -190,13 +236,21 @@ def main():
     shots = data.get("shots", [])
     fps = int(data.get("fps", 24) or 24)
     total = sum(float(s.get("seconds", 0) or 0) for s in shots)
+    units = sum(len(shot_units(s, fps)) for s in shots)
     bad = [s.get("id", i) for i, s in enumerate(shots, 1)
            if not grid_ok(frames_of(s.get("seconds", 0), fps))]
+    dense = []
+    for s in shots:
+        for no, _st, body in shot_units(s, fps):
+            if sent_count(body) > 4:
+                dense.append("段%s镜%d" % (s.get("id"), no))
 
     print(f"[OK] {out}")
-    print(f"     {len(shots)} 段 / {total:.3f} 秒 / {fps}fps")
+    print(f"     {len(shots)} 段 / {units} 镜 / {total:.3f} 秒 / {fps}fps")
     if bad:
         print(f"     ⚠️ 不在 17k+5 网格的段: {bad}")
+    if dense:
+        print(f"     ⚠️ 超 4 句的镜: {dense}")
     return 0
 
 

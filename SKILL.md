@@ -8,7 +8,7 @@ description: |
   低精度样片 / 分镜校验 / 角色漂 / 人物漂 / 对白被吞 / 一个镜头里多出一个人 /
   资产图 / 人物卡 / 场景卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.1.1
+version: 2.1.2
 agent_created: true
 ---
 
@@ -254,7 +254,7 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 & $PY "$S\scripts\render_md.py" "<作品根>\剧本\EP01-P1-琴行-v3.json"
 ```
 
-输出同目录 `.md`。这份是给人看的，**不要手改**——要改就改 JSON 再重渲染。
+输出同目录 `.md`。这份是给人看的，**不要手改**——要改就改 JSON 再重渲染。脚本会展开段内 `cuts`，逐镜列出切点与句数，并对超 4 句的镜直接标 `W_BEAT_DENSE` 预警，改稿前先看这一栏。
 
 ---
 
