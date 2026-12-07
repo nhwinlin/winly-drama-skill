@@ -10,12 +10,13 @@ Winly Drama — 本地 MiniMax H3 短剧出片生产线（剧本 → 分镜 → 
 |---|---|
 | `scripts/run_ep.py` | 一集跑完：三道锁 + 组装 + 双校验 + 提交 ComfyUI |
 | `scripts/mk_prompt.py` | 分镜 JSON → 六段式提示词，走官方格式校验 |
-| `scripts/validate_storyboard.py` | 分镜硬规则（帧数网格、单段上下限、槽号、主体一致性、**房间基准 / 末态交接 / 方位禁令**） |
+| `scripts/validate_storyboard.py` | 分镜硬规则（帧数网格、单段上下限、槽号、主体一致性、**房间基准 / 末态交接 / 方位禁令 / 道具锁 P-01~P-05 / 肢体归属**） |
 | `scripts/render_md.py` | JSON → 人读稿 md，展开段内 `cuts`，渲染房间基准与交接快照 |
 | `scripts/gen_asset.py` | 出角色卡 / 场景卡 / 道具卡（H3 生图权重，提交前跑资产自检） |
 | `scripts/check_scene.py` | **资产卡校验**：场景四查 / 道具单实例锁 / 反打卡 / 分镜串景 |
 | `scripts/check_all.py` | **一键前端校验**：分镜硬规则 + 六段式组装 + 资产卡 |
-| `scripts/h3qc.py` | 成片抽帧质检（段缝、黑帧、清晰度） |
+| `scripts/h3qc.py` | 成片抽帧质检（段缝、黑帧、清晰度）—— 只看信号层 |
+| `scripts/qc_semantic.py` | **语义核对表**：每段首/中/尾 3 帧 + 三问清单（道具在不在、几只手、几个人）—— 不自动判定 |
 
 ## 资产卡（V2.3.0）
 

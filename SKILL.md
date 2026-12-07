@@ -1,17 +1,18 @@
 ---
 name: winly-drama
 description: |
-  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.4.2。本地 MiniMax H3 出片。
+  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.4.3。本地 MiniMax H3 出片。
   丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图（场景四查 + 道具卡）→ 拆分镜（直出 v3 JSON）→
   前端机检 → 提交 ComfyUI 出片 → 后端抽帧质检。
   用于：Winly Drama / 出片 / 跑片 / 一条龙 / 丢小说进去 / 拆分镜 / 写剧本 / 改编成片 /
   低精度样片 / 分镜校验 / 场景校验 / 场景不对 / 内景出成街景 / 琴房里出现卷闸 / 招牌乱码 /
   重跑 / 假重跑 / 复用旧分段 / 提示词里没有房间 / 存档目录 /
+  道具没立卡 / 琴身不见了 / 只剩琴头 / 多出一只手 / 六指 / 多几条手臂 / 景别 / size / 语义核对 /
   角色漂 / 人物漂 / 对白被吞 / 一个镜头里多出一个人 /
   道具一致性 / 道具漂 / 手里东西换手 / 段间站位漂 / 反打盲区 / 那把吉他变了 / 物件变样 /
   资产图 / 人物卡 / 场景卡 / 道具卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.4.2
+version: 2.4.3
 agent_created: true
 ---
 
@@ -246,6 +247,8 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 
 `check_scene.py` 机检能抓的是 1、4 的写法痕迹（key/file 重复、prompt 里人手、state 缺失）；2、3 要靠写正文时自己守。
 
+**和分镜 `props` 是一件事的两头（V2.4.3）**：这里管"卡怎么出、怎么不重复"（`assets.json` 的 `kind=prop`），第六节的 `props` 管"卡怎么进提示词、每一段怎么挂、谁持着它"。建了卡却没在分镜 `props` 里立、或立了却没进 `appears`，等于图出了但没给模型看——`P-01` 就是抓这个缺口。两处 `desc`/`prompt` 里的构件数量必须写成同一套数字（三颗钮就是三颗钮）。
+
 ### 反打盲区母版（V2.3.0 新增 · 出处 sd-asset-engine 图1B）
 
 一张场景卡只拍到一面墙。剧本一旦有**推门进出**、或段内要 **180° 反打**，那张卡的背面就是盲区——反打镜头里模型只能自由发挥，最典型的结果是"同一间琴房背面变成另一间房"。
@@ -297,7 +300,7 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 | 人物 | `<Subject 1> (S1)` 跨段同一编号 | `the teacher`、裸 `he`、`a student`（不定指会造新人） |
 | 台词 | `<d>[Chinese] 原文逐字</d>`，说完接 `He closes his lips` | 中文双引号（会被烧成字幕） |
 | 朝向 | **固定物锚**：面对门口 / 背对窗 / 身体朝她转了半圈 | `at the left of frame`、`画面右侧` |
-| 景别 | **裁切线**：头顶到腰际之间切断 | `中景`、`特写`、`50mm` |
+| 景别 | **裁切线**：头顶到腰际之间切断；切镜景别写进 `cuts[].size`（见下节） | `中景`、`特写`、`50mm` 这类孤立术语（不带裁切线就不认） |
 | 运镜 | `Push In` / `Pan Left` / `Static Shot` / `Arc Shot` + 幅度 + 速度 | 焦段、机位高度当运镜 |
 | 切镜 | JSON 里写 `cuts` 字段（见下节），渲染成 `[Shot 2] At 00:03.750, the shot cuts to` | `At about 1 second`、给 `[Shot 1]` 加时间、在 `desc` 里手写 `[Shot 1]` |
 | 声音 | 1–4 句具体声源 | `Room tone.` 一句话交差 |
@@ -327,10 +330,69 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 - **不要拆段**：把 7.292 秒拆成两个 3.75 秒会撞 `H-02` 下限（124+124=248 帧已超上限），这条路物理上走不通
 - 句数按 `[.!?。！？]` 切，**台词里的标点也算一句**：`<d>[Chinese] 怎么了？</d>` 就占 1 句
 
+### 道具锁 `props` + 切镜景别 `size`（V2.4.3 新增 · 有东西被拿就必须写）
+
+**为什么加**：P1 低精度片里，13 秒吉他只剩琴颈琴头悬在老师手里，琴身整块消失，学生两手搭在膝盖上还在"被调弦"；47 秒凭空长出一只不带躯干的巨手 + 六指，背景里老师自己还有一双手。
+
+两个错同源：**道具只是散文，不是主体**。稿子里 `appears` 没有吉他、`subjects` 没有吉他、就没有参考图，每段随机重造；`cut` 又只写"六颗弦钮 + 木纹"这种细节句，模型自动推成极近特写，全尺寸琴身必然出框。
+
+三件必做的事：
+
+1. **凡被拿、被看、被修、被递的东西，都在 `props` 里立卡**
+
+```json
+"props": [
+  {"tag": 4, "type": "Prop", "name": "the acoustic guitar", "sid": "P1", "pics": [4],
+   "desc": "a full-size acoustic guitar with a light amber spruce top, a dark rosewood fingerboard, six steel strings, a slotted headstock carrying three dull metal pegs on each side, and a small white dot inlay at the fifth fret.",
+   "hold": "it rests flat across the student's thighs with its body toward the window and its bridge near his right knee, and the teacher's left hand closes around the neck just below the headstock",
+   "retention": "its full body, amber top and slotted six-peg headstock are retained at full size."}
+]
+```
+
+`desc` 要把材质、颜色、尺寸、可数的零件写死（三颗钮、六个弦、第五品白点）——这是出道具卡的提示词。`hold` 写清**谁持 / 用什么部位 / 在画面哪个位置**，`mk_prompt` 会把它编成一句固定锚逐段下发：
+
+> The acoustic guitar stays fully inside the frame from the first frame to the last: it rests flat across the student's thighs… It is shown at its full size, from one end to the other, and keeps the same colour, shape and proportions in every shot.
+
+道具卡参考图**不许带手**（`check_scene.py` 已有词表拦）。挂进配置 `refs` 占一个槽。
+
+2. **每一段 `appears` 都要带上它**，否则那一段不挂道具图，外形照漂（`P-01`）
+
+3. **每个 cut 写 `size`（必须）与 `angle`（建议）**
+
+```json
+"cuts": [{"after": 3.5, "size": "mcu", "angle": "window", "desc": "..."}]
+```
+
+| size | 编译成 |
+|---|---|
+| `wide` | a wide shot with the whole room in frame |
+| `full` | a full shot cutting below the feet |
+| `medium` | a medium shot cutting at waist height |
+| `mcu` | a medium close-up cutting at chest height |
+| `close` | a close-up cutting at collarbone height |
+| `insert` | a tight insert shot on the object being handled |
+
+`angle`：`eye` / `low` / `high` / `ots`（过肩）/ `window` / `behind`。
+
+**规则判据（`validate_storyboard.py` 新增）**
+
+| 规则 | 查什么 | 级别 |
+|---|---|---|
+| `P-01` | 正文用了道具词（强道具词表 + 你的 `props` 名），但没立卡；或立了卡本段 `appears` 没带 | 违规 |
+| `P-02` | 立了卡的道具本段出场，但正文没有一句写清谁持、怎么持、在哪 | 违规 |
+| `P-03` | 写了 `headstock` / `tuning peg` / `fret` / `木纹` 这类极近细节，却没配 `insert`/`close` | 提示 |
+| `P-04` | 肢体特写（`back of his hand` / `hand hangs` / `fingers fill`）所在片段没有 `<Subject n>` | 违规 |
+| `P-05` | 涉及道具或细节的 cut 没写 `size` | 违规 |
+| `W-12` | 写了 `size` 没写 `angle` | 提示 |
+
+**手部特写为什么按「片段」查**：段 7 原文是 `<Subject 2> says, <d>…。</d> His hand hangs there…`。标签和手之间隔着一句台词，模型接不住那个 `His`，就自己造了一只属于"没人"的手。所以台词 `</d>` 后面换指代时，必须重新写一次 `<Subject n>`。
+
+`summary` 也会自动补一句肢体归属（`cast_guard`，可手写覆盖）：`Every hand, arm and limb visible in the frame belongs to one of the people named above, attached to a shoulder and a body that is also in the frame.`
+
 ### 三大红线
 
 1. **禁画面左右**——只许绝对方位与固定物锚。这是站位漂移的根因
-2. **禁景别词与焦段**——模型不认，它只认身体裁切线
+2. **禁景别词与焦段**——模型不认孤立术语，它只认身体裁切线。唯一的例外是 `cuts[].size`，因为那里是术语**和**裁切线一起下发（`mcu` → `a medium close-up cutting at chest height`）
 3. **禁裸否定句**——`nobody else`、`does not appear`、`without anyone` 全部反向凑数
 
 控人数不靠喊数量。靠两件事：**只描述在场主体的动作**，以及**不给不在场的人挂参考图**。
@@ -487,6 +549,24 @@ B 出问题就改 `"engine": "A"`，零成本回滚。详见 `references\B路改
 
 再人工过四件事：**台词、身份、人数、手与道具结构**。
 
+### 语义核对表（V2.4.3 · 技术检过了不算过）
+
+技术检 8 项全是信号层：帧数、分辨率、响度、真峰、黑帧、定格、接缝差异。**画面里吉他只剩琴头、凭空多一只手，它一律给满分**——这两条都是语义错，不在它的量纲里。
+
+所以成片后必须跑一次 `qc_semantic.py`（`run_ep.py` 已自动调用）：
+
+```powershell
+& $PY "$S\scripts\qc_semantic.py" 成片.mp4 --json 分镜.json --out 成片\_核对
+```
+
+它做两件事，不做第三件：
+
+- 按段抽 **3 帧**（段首 / 段中 / 段尾），拼成 `semantic_sheet.jpg`，一张表看完
+- 生成 `semantic_checklist.txt`，每段只问三件事：**① 该有的道具在不在、整件有没有出框 ② 画面里有几只手指几条手臂、每条手臂接不接在肩上 ③ 人数对不对**
+- **它不做自动判定**：语义判断给不出可靠退出码，假装能判就是假绿灯
+
+**这张表不看，就不许说成片过了。** 三问的来源写在清单末尾：13 秒缺琴身、47 秒第三只手，都是技术检满分、画面全错的例子。
+
 响度 `loudnorm=I=-14:TP=-1:LRA=11`，单遍会超峰，**必须两遍**（第二遍 `linear=true`，必要时补 `alimiter=limit=0.891`）。
 
 **出了问题回 P3 改 JSON，不回 P1 改剧本。** 只有"这场戏本身不成立"才回 P1。
@@ -500,8 +580,10 @@ B 出问题就改 `"engine": "A"`，零成本回滚。详见 `references\B路改
 ├─ 剧本\             EP01.md、EP01-P1-琴行-v3.json、assets.json
 ├─ 资产卡\_refs\     C01-主角-H3.png、S01-琴行-H3.png
 ├─ _台账\            立项锁.md、runs\（提交存档）、assets\
-└─ 成片\             EP01-P1-mix_00001_.mp4
+└─ 成片\             EP01-P1-mix_00001_.mp4、_核对\（语义核对表 + 三问清单）
 ```
+
+**存档目录不再是固定的 `h3_projects\ep01_v9`**（V2.4.2）：每次出片自动用 `<project_dir>_<时间戳>`，旧的不会被复用。
 
 工具不知道任何作品的存在。作品根由 `--project` 传，或在配置里写 `project_root`。
 目录不合这套约定时，用配置里 `refs_dir` / `storyboard_dir` / `ledger_dir` 覆盖。
@@ -524,6 +606,8 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 | 段缝叠影 | 末帧图像重画 | 换 B 引擎 |
 | 对白被吞 | 台词粘成串、单段超 3 句、称呼词跑音 | 单段 ≤3 句，短句 ≤7 字 |
 | 声音偏小 | 单遍 loudnorm 未达标 | 两遍，第二遍 `linear=true` |
+| **整件道具在切镜后消失（吉他只剩琴头，学生空手还在被调弦）** | 道具从没立过卡：没有 `props`、没有 `appears`、没有参考图；cut 只写"弦钮 + 木纹"的细节句，模型自动推成极近特写，全尺寸道具必然出框 | 立 `props` 卡（desc 写死零件与颜色）+ 写 `hold`（谁持·用什么部位·在哪）+ 每段 `appears` 带上 + cut 写 `size` |
+| **凭空长出一只不带躯干的手 / 六指 / 三只手** | 手部特写句和 `<Subject n>` 隔着一句台词，模型接不住那个 `His`，就自己造了一只属于"没人"的手 | `P-04`：`</d>` 之后换指代时必须重写 `<Subject n>`；summary 的 `cast_guard` 锁"每条手臂都接在肩上" |
 | 道具结构错 | 没写死结构 | 正文写明构件数量，如"两侧各三钮、共六钮" |
 | 提交报节点未注册 | ComfyUI 没重启 | 重启后等 60 秒再查 `/object_info` |
 | 找不到成片 | B 节点没有输出节点 | 采样器 `output_node=False`，必须接 `CreateVideo`→`SaveVideo`；成片在 `output\video\` |
@@ -584,6 +668,11 @@ $PY = 'D:\comfyui_V10.3_整合版（绘世）\python\python.exe'
 # 出片
 & $PY "$S\scripts\run_ep.py" --config "$P\剧本\EP01-P1-配置.json" --project $P --dry-run
 & $PY "$S\scripts\run_ep.py" --config "$P\剧本\EP01-P1-配置.json" --project $P
+& $PY "$S\scripts\run_ep.py" --config "$P\剧本\EP01-P1-配置.json" --project $P --resume   # 断点续跑，复用存档目录
+
+# 后端质检：技术 8 项 / 语义核对表（run_ep 会自动跑；单独跑就这样）
+& $PY "$S\scripts\h3qc.py" "$P\成片\EP01-P1-mix_00001_.mp4" --segments 8
+& $PY "$S\scripts\qc_semantic.py" "$P\成片\EP01-P1-mix_00001_.mp4" --json "$P\剧本\EP01-P1-琴行-v4.json" --out "$P\成片\_核对"
 ```
 
 ---
@@ -706,6 +795,7 @@ git -C $S push
 
 | 版本 | 改了什么 |
 |---|---|
+| 2.4.3 | 补两处「技术检满分、画面全错」：① **道具升格为主体**——v3 稿新增 `props`（tag/name/sid/pics/desc/hold/retention），`mk_prompt` 把 `hold` 编译成逐段下发的道具锚（"stays fully inside the frame from the first frame to the last… shown at its full size"），`build_retention` 对 Prop 换默认保留句；新增 `P-01`（用了道具没立卡 / 立了卡本段 `appears` 没带）、`P-02`（出场但没写谁持怎么持在哪）、`P-03`（极近细节句没配 insert/close）② **切镜景别进 schema**——`cuts[].size`（wide/full/medium/mcu/close/insert）编译成「术语 + 裁切线」，`cuts[].angle`（eye/low/high/ots/window/behind），新增 `P-05`（涉及道具或细节的 cut 没写 size）、`W-12`（没写 angle）③ **肢体归属**——`P-04` 按「片段」（句 + `</d>` 台词尾切开）查：肢体特写片段里没有 `<Subject n>` 就报，`W-13` 兜常驻特征（callus/knuckle/forearm）；`summary` 自动补 `cast_guard`（每条手臂都接在肩上）④ 新增 **`qc_semantic.py`** 语义核对表（每段首/中/尾 3 帧 + 三问清单），`run_ep` 成片后自动调用，且明说「这张表不看，不许说成片过了」 |
 | 2.4.2 | 修两处「报成功但画面没变 / 参考图再好也白搭」：① `run_ep.py` 加**存档目录独占**（默认 `<project_dir>_<YYYYmmdd-HHMMSS>`，`--resume` 才复用老目录）+ **分段新产校验**（`seg_*.mp4` 有任一段 mtime 早于提交时刻、或段数不足，打「这次没有真正重渲」并退出码 4）——起因是 SequenceForge 复用同目录旧分段缓存（`seg_*.pt` / `finals\seg_*.mp4`）、只重拼 final 就回 success，整片"重跑"4 分 56 秒，分段全是上一轮的；② `mk_prompt.py` 新增 `build_room_anchor()`，把顶层 `blocking` 五方位编译成正向房间锚句、接在 `style` 后逐段下发——起因是 `blocking` 原来只喂校验器，提示词里房间只有一句模糊描述，模型按"临街琴行门面"先验自搭卷帘门＋红招牌，参考图顶不住 |
 | 2.4.1 | 修四处「校验躲在假的绿灯后面」：① `validate_storyboard.py` 的 v3 分支改为**代跑官方六段式 8 项**（原来只甩一句"请跑 mk_prompt"，然后照样输出"可以提交"），跑不起来时退出码 3 不算绿；② `mk_prompt.py --check` 在官方校验器没载入时改报**退出码 2**（原来 `errs_total` 恒 0 会报"全部段落通过"）；③ `run_ep.py` 改成**稿子先校、环境后锁**，且校验 A 固定用 skill 自己的 `scripts\validate_storyboard.py`（原来用 `SCRIPTS` 变量指向作品目录，跑的是那里的旧副本）；④ `check_scene.py` 新增 **L4 槽位一致**（分镜 `<Picture k>` ↔ 配置 refs ↔ 图在盘上，含 `_refs`/`定稿` 双目录回落），`check_all.py` 增加第 4 道 `run_ep --dry-run`（带 `--config` 才跑）并改掉"全绿就可以进 P5"的话术 |
 | 2.4.0 | 整包 vendor 漫剧老李 V8.2.0-SLIM（`vendor/manju-laoli/`，MIT，只读镜像）并新增第十七节：适用 13 条 / 不适用 6 条覆盖表 + 消化标准动作。他 5 条判据与我们物理冲突（七段式、C33 焦段、C1 30 秒、A 锁、M0 不持有图），所以是"镜像 + 逐条适配"，不是替换流程 |

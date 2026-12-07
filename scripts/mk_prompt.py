@@ -19,6 +19,7 @@
 """
 import json
 import os
+import re
 import sys
 import argparse
 
@@ -83,8 +84,12 @@ def build_retention(shots, subjects):
         tag = s.get("tag")
         if tag in appear:
             ls = ", ".join("[Shot %d]" % i for i in appear[tag])
+            if (s.get("type") or "") == "Prop":
+                dflt = "its shape, size, colour and proportions are retained, full length in frame."
+            else:
+                dflt = "identity, hairstyle and clothing are retained."
             lines.append("<Subject %s> (appears in %s): fully_preserved - %s"
-                         % (tag, ls, s.get("retention") or "identity, hairstyle and clothing are retained."))
+                         % (tag, ls, s.get("retention") or dflt))
         else:
             lines.append("<Subject %s>: not referenced in this segment chain." % tag)
     return "\n".join(lines)
@@ -113,49 +118,152 @@ def build_room_anchor(doc):
             "and the tiled floor stays bare and swept.")
 
 
+# ---- 景别与机位词表（V2.4.3）----
+# 为什么要有：cut 原来只写「At 00:03.750, the shot cuts to <一句细节>」。
+# 模型看到「弦钮三颗、木纹」这种细节句就自动推成极近特写，全尺寸道具必然出框——
+# 实测段 2 切镜后琴身整块消失，只剩琴颈琴头悬在手里。
+SHOT_SIZE = {
+    "wide": "a wide shot with the whole room in frame",
+    "full": "a full shot cutting below the feet",
+    "medium": "a medium shot cutting at waist height",
+    "mcu": "a medium close-up cutting at chest height",
+    "close": "a close-up cutting at collarbone height",
+    "insert": "a tight insert shot on the object being handled",
+}
+SHOT_ANGLE = {
+    "eye": "at eye level",
+    "low": "from a low angle",
+    "high": "from a high angle",
+    "ots": "over the shoulder",
+    "window": "from the window side",
+    "behind": "from behind",
+}
+
+
+def build_shot_prefix(cut):
+    """把 size/angle 编译成切镜句的中段：`a medium shot from the window side: `。
+    没写就返回空串——老稿子照旧，新稿子由 validate_storyboard 的 W-12 催。"""
+    size = (cut.get("size") or "").strip().lower()
+    angle = (cut.get("angle") or "").strip().lower()
+    bits = []
+    if size in SHOT_SIZE:
+        bits.append(SHOT_SIZE[size])
+    if angle in SHOT_ANGLE:
+        bits.append(SHOT_ANGLE[angle])
+    if not bits:
+        return ""
+    return " ".join(bits) + ": "
+
+
+def build_prop_anchor(doc):
+    """把道具持有关系编译成一句固定锚（V2.4.3）。
+
+    为什么要有：吉他不是 character，稿子里只作为散文出现在正文，
+    appears 里没有它、subjects 里没有它、就没有参考图，每段随机重造。
+    段 2 只写琴头镜，琴身就被整体裁掉；学生手里空着还在被调弦。
+    这里要求稿子给 props 立卡 + 段级 props_hold 写明「谁持、怎么持、在画面哪」，
+    编成一句正向句接在房间锚后面，逐段下发。
+    """
+    props = doc.get("props") or []
+    if not props:
+        return ""
+    name_of = {}
+    for p in props:
+        tag = p.get("tag")
+        if tag is not None:
+            name_of[tag] = (p.get("name") or "the prop").strip()
+    lines = []
+    for p in props:
+        hold = (p.get("hold") or "").strip()
+        nm = re.sub(r"^(the|a|an)\s+", "", (p.get("name") or "prop").strip(), flags=re.I)
+        if hold:
+            lines.append("The %s stays fully inside the frame from the first frame to the last: %s. "
+                         "It is shown at its full size, from one end to the other, and keeps the same "
+                         "colour, shape and proportions in every shot." % (nm, hold.rstrip(".")))
+    if not lines:
+        return ""
+    return " ".join(lines)
+
+
+def build_summary(doc):
+    """summary 末尾补一句肢体归属（V2.4.3）。
+
+    病灶：段 7 的手部特写写「His hand hangs there...」，但那只手没接在谁身上，
+    模型凭空长出一只无躯干巨手 + 六指，背景里老师自己还有一双手——画面三只手。
+    summary 原来只锁「房里只有两个男人」，模型很听话地只放两个人，
+    然后额外加一只手，因为在它的理解里「手」不算「人」。
+    """
+    base = (doc.get("summary") or "").strip()
+    guard = (doc.get("cast_guard") or "").strip()
+    if not guard:
+        people = [s for s in (doc.get("subjects") or [])
+                  if (s.get("type") or "Subject") == "Subject" and (s.get("sid") or "").startswith("S")]
+        if not people or not doc.get("props"):
+            return base
+        guard = ("Every hand, arm and limb visible in the frame belongs to one of the people "
+                 "named above, attached to a shoulder and a body that is also in the frame.")
+    if not base:
+        return guard
+    return base.rstrip() + " " + guard
+
+
 def build_detailed(doc, shots, single=None):
     """single=None 时把多段顺次拼成一条长描述（仅供通读）；
     single=某段时只出该段，段内 [Shot] 从 1 起编号 —— 这才是提交给 H3 的形态。
     """
     style = (doc.get("style") or "").strip()
     room = build_room_anchor(doc)
+    prop = build_prop_anchor(doc)
     parts = []
     if style:
         parts.append(style)
     if room:
         parts.append(room)
+    if prop:
+        parts.append(prop)
+
+    def emit(body, cuts, start, idx):
+        """把一段（主 desc + cuts）拍成 [Shot n] 序列，返回下一个 Shot 序号。"""
+        body = (body or "").strip()
+        if body:
+            parts.append("[Shot %d] %s" % (idx, body))
+            idx += 1
+        cursor = start
+        for c in (cuts or []):
+            cursor += legal_frames(c.get("after") or 0)
+            parts.append("[Shot %d] At %s, the shot cuts to %s%s"
+                         % (idx, mmss(cursor), build_shot_prefix(c),
+                            (c.get("desc") or "").strip()))
+            idx += 1
+        return idx
+
     if single is not None:
-        body = (single.get("desc") or "").strip()
-        cuts = single.get("cuts") or []
-        if cuts:
-            parts.append("[Shot 1] " + body)
-            cursor = 0
-            for j, c in enumerate(cuts, 2):
-                cursor += legal_frames(c.get("after") or 0)
-                parts.append("[Shot %d] At %s, the shot cuts to %s"
-                             % (j, mmss(cursor), (c.get("desc") or "").strip()))
-        else:
-            parts.append("[Shot 1] " + body)
+        emit(single.get("desc"), single.get("cuts"), 0, 1)
         return "\n".join(parts)
 
+    idx = 1
     cursor = 0
-    for i, sh in enumerate(shots, 1):
-        body = (sh.get("desc") or "").strip()
-        if i == 1:
-            parts.append("[Shot 1] " + body)
+    for sh in shots:
+        if sh.get("cuts"):
+            idx = emit(sh.get("desc"), sh.get("cuts"), cursor, idx)
         else:
-            parts.append("[Shot %d] At %s, the shot cuts to %s"
-                         % (i, mmss(cursor), body))
+            body = (sh.get("desc") or "").strip()
+            if idx == 1:
+                parts.append("[Shot 1] " + body)
+            else:
+                parts.append("[Shot %d] At %s, the shot cuts to %s"
+                             % (idx, mmss(cursor), body))
+            idx += 1
         cursor += legal_frames(sh.get("seconds") or 0)
     return "\n".join(parts)
 
 
 def assemble_one(doc, shot):
     """单段完整六段式：提交给 H3 的最小单位。"""
-    subjects = doc.get("subjects") or []
+    subjects = list(doc.get("subjects") or []) + list(doc.get("props") or [])
     fields = {
         "subject_definitions": build_subject_defs(subjects),
-        "summary": (doc.get("summary") or "").strip(),
+        "summary": build_summary(doc),
         "retention_analysis": build_retention([shot], subjects),
         "detailed_description": build_detailed(doc, [shot], single=shot),
         "overall_soundscape": (shot.get("soundscape") or doc.get("soundscape") or "").strip(),
@@ -172,10 +280,10 @@ def assemble_one(doc, shot):
 
 def assemble(doc):
     shots = doc.get("shots") or []
-    subjects = doc.get("subjects") or []
+    subjects = list(doc.get("subjects") or []) + list(doc.get("props") or [])
     fields = {
         "subject_definitions": build_subject_defs(subjects),
-        "summary": (doc.get("summary") or "").strip(),
+        "summary": build_summary(doc),
         "retention_analysis": build_retention(shots, subjects),
         "detailed_description": build_detailed(doc, shots),
         "overall_soundscape": (doc.get("soundscape") or "").strip(),
@@ -293,13 +401,34 @@ SCHEMA = """
      "retention": "the wooden guitar rack, the music stand and the window are retained."}
   ],
   "summary": "[reference generation] The target video shows ...",
+  "cast_guard": "（可选）Every hand and arm in frame belongs to one of these two men.",
   "soundscape": "A low room hum and the tick of a wall clock continue throughout.",
   "music": "N/A",
+  "props": [
+    {"tag": 4, "type": "Prop", "name": "the acoustic guitar", "sid": "P1", "pics": [4],
+     "desc": "a full-size acoustic guitar with a light amber spruce top, a dark rosewood fingerboard, six steel strings and a slotted headstock carrying three metal pegs on each side, with a small white dot inlay at the fifth fret.",
+     "hold": "it rests flat across the student's thighs with its body toward the window, and the teacher's left hand closes around the neck just below the headstock",
+     "retention": "its full body, amber top and slotted six-peg headstock are retained at full size."}
+  ],
   "shots": [
-    {"id": 1, "seconds": 7.292, "appears": [1, 2, 4],
-     "desc": "<Subject 1> (S1) sits on a wooden stool facing <Subject 2> (S2) across a music stand. <Subject 1> (S1) says ..., <d>[Chinese] 弦松了。</d>"}
+    {"id": 1, "seconds": 7.292, "appears": [1, 2, 3, 4],
+     "desc": "<Subject 1> (S1) sits on a wooden stool facing <Subject 2> (S2) across a music stand. <Subject 1> (S1) says ..., <d>[Chinese] 弦松了。</d>",
+     "cuts": [
+       {"after": 3.5, "size": "mcu", "angle": "window",
+        "desc": "<Subject 2> (S2) keeps both hands loose on his knees ..."}
+     ]}
   ]
 }
+
+props（V2.4.3）：
+    凡剧情里被拿、被看、被修、被递的东西，都必须在 props 里立卡并给参考图。
+    只写在正文里 = 每段随机重造：外形漂、颜色漂、还会被切镜裁掉。
+    hold 写清「谁持 / 用什么部位 / 在画面哪个位置」，会被编成逐段下发的固定锚。
+
+cuts[].size / angle（V2.4.3）：
+    size  wide | full | medium | mcu | close | insert
+    angle eye | low | high | ots | window | behind
+    不写 = 交给模型自己推景别，细节句会被推成极近特写，全尺寸道具必然出框。
 """
 
 if __name__ == "__main__":

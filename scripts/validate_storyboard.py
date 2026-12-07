@@ -351,6 +351,216 @@ FIELD_SOUND = "overall_soundscape"
 FIELD_MUSIC = "non_diegetic_music"
 
 
+# ==========================================================================
+# 三·六、道具与景别（V2.4.3 新增）
+# ==========================================================================
+#
+# 病灶（P1 实测）：
+#   13 秒 段 2 切镜后，吉他只剩琴颈琴头悬在老师手里，琴身整块消失，
+#          学生两手搭在膝盖上还在"被调弦"——物理不成立。
+#          因为吉他从来没立过卡：appears 里没有它、subjects 里没有它、没有参考图，
+#          每段随机重造；cut 又只写「六颗弦钮 + 木纹」这种细节句，模型自动推成极近特写。
+#   47 秒 段 7 手部特写写「His hand hangs there…」，那只手没接在谁身上，
+#          模型凭空长出一只无躯干巨手 + 六指，背景里老师自己还有一双手——画面三只手。
+#
+# 所以这一组只做一件事：把「道具」和「肢体」从散文里拎出来，变成有卡、有归属、有景别的东西。
+
+# 强道具词表：正文提到就必须立卡。只收物件级名词，避开 cup/box 这类顺手摆设。
+PROP_LEX = [
+    "guitar", "ukulele", "violin", "viola", "cello", "erhu", "pipa", "guzheng", "banjo",
+    "saxophone", "flute", "trumpet", "harmonica", "metronome", "tuner", "capo", "plectrum",
+    "knife", "cleaver", "blade", "scalpel", "dagger", "sword",
+    "smartphone", "phone handset", "laptop", "tablet computer",
+    "letter", "envelope", "diary", "ledger", "folder", "contract",
+    "photograph", "old photo", "portrait frame", "talisman", "incense burner", "candle",
+    "suitcase", "handbag", "briefcase", "cardboard box", "bottle", "flask", "teapot",
+    "umbrella", "cane", "crutch", "wheelchair", "stretcher",
+    "pistol", "rifle", "cigarette", "lighter", "bouquet",
+]
+# 这些组合是场景固定物，不是被拿动的道具，命中要跳过
+PROP_FIXTURE = ("rack", "stand", "hanger", "hook", "shelf", "cabinet", "case holder")
+# 这些前置词说明命中是解剖/固定说法，不是道具（shoulder blade 是肩胛骨）
+PROP_PREFIX = ("shoulder ",)
+
+# 极近细节词：写这些就是在要求「看清局部」，没配 insert/close 必然把整件东西推出框
+DETAIL_WORDS = [
+    "headstock", "tuning peg", "tuning pegs", "peg", "pegs", "fret", "frets", "fingerboard",
+    "inlay", "bridge saddle", "nut", "soundhole", "sound hole", "rosin", "grain", "wood grain",
+    "木纹", "琴头", "品丝", "弦钮", "指板",
+]
+
+# 肢体特写信号：镜头在拍这一块，必须同片段绑 <Subject n>
+STRONG_LIMB = [
+    "back of his hand", "back of her hand", "back of the hand", "hand hangs", "hand hanging",
+    "his hand only", "her hand only", "fingers fill", "fingers fills", "wrist to fingertip",
+]
+# 常驻生理特征：人物卡自带的细节，同片段有主体就行，不强求 40 字符内
+WEAK_LIMB = ["knuckle", "knuckles", "callus", "calluses", "wrist", "forearm",
+             "fingertip", "fingertips"]
+
+SENT_SPLIT = re.compile(r"(?<=[.!?;])\s+")
+
+
+def sentences(text):
+    return [x.strip() for x in SENT_SPLIT.split(text or "") if x.strip()]
+
+
+def frags(text):
+    """按句 + </d> 台词尾切片段。台词结束后换指代时，模型最容易跟丢。"""
+    t = re.sub(r"</d>\s*", "</d>\u0001", text or "")
+    out = []
+    for part in t.split("\u0001"):
+        out.extend(SENT_SPLIT.split(part))
+    return [x.strip() for x in out if x.strip()]
+
+
+def prop_cards(doc):
+    """props 立卡表：{词: tag}。
+
+    name 写「the acoustic guitar」时，正文里往往只说「the guitar」，
+    所以全名和末位名词都登记，否则 P-01 会把同一件东西判成没立卡。
+    """
+    tbl = {}
+    for p in (doc.get("props") or []):
+        tag = p.get("tag")
+        nm = (p.get("name") or "").strip().lower()
+        nm = re.sub(r"^(the|a|an)\s+", "", nm)
+        if nm:
+            tbl[nm] = tag
+            words = nm.split()
+            if len(words) > 1 and len(words[-1]) >= 3:
+                tbl.setdefault(words[-1], tag)
+        for a in (p.get("aliases") or []):
+            a = (a or "").strip().lower()
+            if a:
+                tbl[a] = tag
+    return tbl
+
+
+def find_prop_mentions(text, card_tbl):
+    """返回 [(词, tag_or_None, 片段)]，跳过 guitar rack / guitar stand / shoulder blade 这类组合。"""
+    out = []
+    low = (text or "").lower()
+    words = set(PROP_LEX) | set(card_tbl)
+    for w in words:
+        for m in re.finditer(r"\b" + re.escape(w) + r"\b", low):
+            tail = low[m.end():m.end() + 20]
+            if any(f in tail for f in PROP_FIXTURE):
+                continue
+            head = low[max(0, m.start() - 12):m.start()]
+            if any(head.endswith(p) for p in PROP_PREFIX):
+                continue
+            out.append((w, card_tbl.get(w), low[max(0, m.start() - 30):m.end() + 30]))
+    return out
+
+
+def check_props(doc, shots):
+    """P-01 道具未立卡 / P-02 缺持有句 / P-03 细节句没景别 / P-04 肢体无归属 / P-05 切镜缺景别。"""
+    cards = prop_cards(doc)
+
+    for s in shots:
+        sid = s.get("id")
+        appears = s.get("appears") or []
+        bodies = [("主镜", s.get("desc") or "")]
+        for c in (s.get("cuts") or []):
+            bodies.append(("切镜%ss" % c.get("after"), c.get("desc") or ""))
+
+        for where, body in bodies:
+            if not body:
+                continue
+            # P-01：正文用到的道具必须立卡，且本段 appears 必须带上它
+            for w, tag, frag in find_prop_mentions(body, cards):
+                if tag is None:
+                    add(ERROR, "P-01", "段%s %s" % (sid, where),
+                        "用了道具「%s」但 props 里没立卡：…%s…" % (w, frag),
+                        "props 里加一条 {tag, type:\"Prop\", name, pics:[槽号], desc（材质/颜色/尺寸写死）, "
+                        "hold（谁持·用什么部位·在画面哪）}，并出一张不带手的道具卡挂进配置 refs")
+                    break
+                if tag not in appears:
+                    add(ERROR, "P-01", "段%s %s" % (sid, where),
+                        "本镜用到道具「%s」（tag %s），但本段 appears 没写它——这一段就不会挂道具参考图，外形照漂"
+                        % (w, tag),
+                        "把 tag %s 加进本段 appears，并在配置 refs 里给它一个槽位"
+                        % tag)
+                    break
+
+            # P-04：肢体特写必须就近绑定 <Subject n>
+            # 段 7 原文「<Subject 2> says, <d>…。</d> His hand hangs there…」——
+            # 台词结束换了指代，模型接不住，直接长出一只不带躯干的巨手 + 六指。
+            for fr in frags(body):
+                low = fr.lower()
+                if re.search(r"<\s*Subject\s*\d+\s*>", fr):
+                    continue
+                strong = [w for w in STRONG_LIMB if w in low]
+                weak = [w for w in WEAK_LIMB if w in low]
+                if strong:
+                    add(ERROR, "P-04", "段%s %s" % (sid, where),
+                        "肢体特写「%s」所在片段没有 <Subject n>，模型不知道这只手接在谁身上——"
+                        "实测会长出无躯干巨手 + 六指：…%s…" % (strong[0], fr[:100]),
+                        "把主体标签挪到手部动作前面（如 <Subject 2> (S2) keeps his right hand hanging "
+                        "over the strings…），并给出看得见肩膀或躯干的角度")
+                    break
+                if weak:
+                    add(WARN, "W-13", "段%s %s" % (sid, where),
+                        "肢体细节（%s）所在片段只有代词，没有 <Subject n>：…%s…"
+                        % ("/".join(weak[:2]), fr[:80]),
+                        "补一次主体标签，免得模型把这只手挂到别人身上")
+                    break
+
+            # P-03：极近细节句必须配 insert/close，否则整件道具出框
+            detail_hit = [w for w in DETAIL_WORDS if w in body.lower()]
+            owns_prop = bool(find_prop_mentions(body, cards))
+            if detail_hit and owns_prop:
+                own_size = None
+                if where != "主镜":
+                    for c in (s.get("cuts") or []):
+                        if (c.get("desc") or "") == body:
+                            own_size = (c.get("size") or "").lower()
+                if own_size not in ("insert", "close"):
+                    add(WARN, "P-03", "段%s %s" % (sid, where),
+                        "细节句（%s）没配 insert/close 景别，模型会自己推成极近特写，整件道具被裁出框"
+                        % "/".join(detail_hit[:3]),
+                        "要么给这一镜写 size:\"insert\"，要么把细节句改成「整件都在画面里」的整体描述")
+
+        # P-02：立了卡的道具在本段出现，就必须有持有句
+        for tag in sorted(set(t for t in cards.values() if t is not None)):
+            if tag not in appears:
+                continue
+            nms = [k for k, v in cards.items() if v == tag]
+            joined = " ".join(b for _w, b in bodies)
+            hold_ok = False
+            for sent in sentences(joined):
+                low = sent.lower()
+                if not any(re.search(r"\b" + re.escape(nm) + r"\b", low) for nm in nms):
+                    continue
+                if re.search(r"<\s*Subject\s*\d+\s*>", sent) or re.search(r"\b(his|her|their)\b", low):
+                    hold_ok = True
+                    break
+            if not hold_ok:
+                add(ERROR, "P-02", "段%s" % sid,
+                    "立了卡的道具「%s」（tag %s）在本段出场，但正文没有一句写清谁持、怎么持、在画面哪"
+                    % (nms[0], tag),
+                    "补一句正向持有句：如「<Subject 4> rests flat across <Subject 2> (S2)'s thighs, "
+                    "its body toward the window, <Subject 1> (S1)'s left hand closed around the neck」")
+
+        # P-05：含道具或细节的切镜必须写景别
+        for c in (s.get("cuts") or []):
+            body = c.get("desc") or ""
+            if not body:
+                continue
+            needs = bool(find_prop_mentions(body, cards)) or any(w in body.lower() for w in DETAIL_WORDS)
+            if not needs:
+                continue
+            if not (c.get("size") or "").strip():
+                add(ERROR, "P-05", "段%s 切镜%ss" % (sid, c.get("after")),
+                    "这一镜涉及道具/细节，但没写 size，景别交给模型自己猜",
+                    "加 size: wide|full|medium|mcu|close|insert（必要时再加 angle: eye|low|high|ots|window）")
+            elif not (c.get("angle") or "").strip():
+                add(WARN, "W-12", "段%s 切镜%ss" % (sid, c.get("after")),
+                    "写了景别但没写机位方向",
+                    "加 angle：eye|low|high|ots|window|behind；不写时段间机位靠模型猜，容易越轴")
+
+
 def check_official_fields(shots, doc=None):
     """F-01：按模式分流。挂参考图 = Ref2VA 六段式；纯文生 = T2VA 三字段。"""
     d = doc or {}
@@ -736,6 +946,8 @@ def main():
     check_one_action(shots)
     check_compass(shots)
     check_handoff(doc, shots)
+    if any("desc" in s for s in shots):
+        check_props(doc, shots)
 
     # 分镜 v3（结构化：subjects + shots[].desc）—— 官方 8 项在脚本内代跑，不再甩锅
     is_v3 = bool(doc.get("subjects")) and any("desc" in s for s in shots)

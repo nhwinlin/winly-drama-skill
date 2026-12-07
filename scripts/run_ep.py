@@ -765,6 +765,18 @@ def main():
         if seams:
             cmd += ["--seams", ",".join(seams)]
         subprocess.run(cmd)
+
+        # 语义核对表（V2.4.3）：技术检拦不住「琴身没了」「多一只手」，
+        # 这里把每段首/中/尾三帧摆出来，只问三件事。失败不挡出片，但会把话说死。
+        try:
+            sb = os.path.join(root, cfg["storyboard"]) if not os.path.isabs(cfg["storyboard"]) \
+                else cfg["storyboard"]
+            out_dir = os.path.join(root, "成片", "_核对")
+            subprocess.run([sys.executable, os.path.join(HERE, "qc_semantic.py"), v,
+                            "--json", sb, "--out", out_dir])
+            print("\n× 上面那张语义表没看，不许说成片过了。")
+        except Exception as e:
+            print("\n! 语义核对表没生成（%s）：成片仍需人工看抽帧" % e)
     return 0
 
 
