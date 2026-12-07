@@ -18,6 +18,7 @@ run_ep.py —— 锁定工作流的出片执行器
 """
 import argparse
 import copy
+import glob
 import hashlib
 import io
 import json
@@ -523,6 +524,17 @@ def build_api_b(wf, doc, texts, refs, cfg):
         "403": {"class_type": "HyperFlowSigmas", "inputs": {
             "model": L(402, 0), "steps": int(cfg.get("steps") or 4)}},
     }
+
+    # 输出链：B 采样器 output_node=False（输出 IMAGE/AUDIO/STRING/INT），
+    # 不接 SaveVideo 会被 ComfyUI 以 prompt_no_outputs 拒收。
+    w228 = N[228]["widgets_values"]
+    prompt["228"] = {"class_type": "CreateVideo", "inputs": {
+        "images": L(nid, 0), "audio": L(nid, 1),
+        "fps": float(w228[0]), "color_space": w228[2]}}
+    prompt["191"] = {"class_type": "SaveVideo", "inputs": {
+        "video": L(228, 0), "filename_prefix": cfg["prefix"],
+        "format": N[191]["widgets_values"][1]}}
+
     total_frames = sum(round(float(s["seconds"]) * 24) for s in doc["shots"])
     return prompt, total_frames
 
@@ -684,21 +696,31 @@ def main():
             print(str(t)[:3000])
     print("产物 %s" % outs)
 
-    # B 节点没有 SaveVideo，「自动成片」自己落盘 → 扫本次提交后新出现的 mp4
+    # B 采样器自己成片（output_node=False，IMAGE 输出只是单帧封面）：
+    # 真成片在 output\h3_projects\<project_dir>\finals\final_*.mp4
     if engine == "B":
+        pdir = os.path.join(CF, "output", "h3_projects",
+                            cfg.get("project_dir") or cfg["run_name"])
         cand = []
-        for root, _, files in os.walk(os.path.join(CF, "output")):
-            for fn in files:
-                if fn.lower().endswith(".mp4"):
-                    p = os.path.join(root, fn)
-                    try:
-                        if os.path.getmtime(p) >= submit_epoch - 5:
-                            cand.append(p)
-                    except OSError:
-                        pass
+        for p in glob.glob(os.path.join(pdir, "finals", "final_*.mp4")):
+            try:
+                if os.path.getmtime(p) >= submit_epoch - 5:
+                    cand.append(p)
+            except OSError:
+                pass
+        if not cand:  # 退化：全 output 扫，但排除 1 帧空壳
+            for root, _, files in os.walk(os.path.join(CF, "output")):
+                for fn in files:
+                    if fn.lower().endswith(".mp4"):
+                        p = os.path.join(root, fn)
+                        try:
+                            if os.path.getmtime(p) >= submit_epoch - 5:
+                                cand.append(p)
+                        except OSError:
+                            pass
         vids = sorted(cand, key=os.path.getmtime, reverse=True)
         if not vids:
-            print("\n× output 下没找到本次新生成的 mp4 —— B 的报告在上面，按报告里的路径人工取")
+            print("\n× 没找到本次成片 —— finals 与 output 都没有新 mp4")
     else:
         vids = [os.path.join(CF, "output", o) for o in outs if o]
         vids = [p for p in vids if os.path.exists(p) and p.endswith(".mp4")]

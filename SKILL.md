@@ -8,7 +8,7 @@ description: |
   低精度样片 / 分镜校验 / 角色漂 / 人物漂 / 对白被吞 / 一个镜头里多出一个人 /
   资产图 / 人物卡 / 场景卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.1.2
+version: 2.1.4
 agent_created: true
 ---
 
@@ -316,7 +316,9 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 
 B 出问题就改 `"engine": "A"`，零成本回滚。详见 `references\B路改造与回滚说明.md`。
 
-**B 路三个特殊点**：节点输入名是中文；每段只挂 `appears` 里的人；无 SaveVideo，「自动成片」自己落盘，执行器扫 `ComfyUI\output` 取新 mp4。
+**B 路三个特殊点**：节点输入名是中文；每段只挂 `appears` 里的人；采样器 `H3SeamlessChainSampler` 的 `output_node=False`（只吐 IMAGE/AUDIO/STRING/INT），**必须接 `CreateVideo`(228) → `SaveVideo`(191)，否则 ComfyUI 直接 400 `prompt_no_outputs`**。
+
+注意这条输出链接到的是**单帧封面**，不是成片。真成片由采样器自己落在 `ComfyUI\output\h3_projects\<project_dir>\finals\final_*.mp4`（每段另有 `seg_*.mp4`），`run_ep.py` 已按这个路径收取。别去扫 `output\video\`，那里的 mp4 只有 1 帧。
 
 ---
 
@@ -372,7 +374,10 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 | 声音偏小 | 单遍 loudnorm 未达标 | 两遍，第二遍 `linear=true` |
 | 道具结构错 | 没写死结构 | 正文写明构件数量，如"两侧各三钮、共六钮" |
 | 提交报节点未注册 | ComfyUI 没重启 | 重启后等 60 秒再查 `/object_info` |
-| 找不到成片 | B 节点无 SaveVideo | 扫 `ComfyUI\output` 下新 mp4 |
+| 找不到成片 | B 节点没有输出节点 | 采样器 `output_node=False`，必须接 `CreateVideo`→`SaveVideo`；成片在 `output\video\` |
+| 提交报 HTTP 400 `prompt_no_outputs` | API prompt 里没有 `output_node=True` 的节点 | 同上，补 228/191 输出链；加载器 + 采样器不算输出 |
+| 出的片只有 1 帧 / 0.04 秒 | 把采样器的 IMAGE 输出当成成片序列接了 `CreateVideo` | 那只是封面。真成片在 `output\h3_projects\<project_dir>\finals\final_*.mp4` |
+| 成片比设定短（58.3→57.1 秒） | 采样器按 170 帧/段落，不是 175；引导帧参与内部拼接 | Draft 阶段可接受；要精确时长按实测帧数回算 `seconds` |
 | 脸和片子对不上 | 资产图用了别的模型 | 用 `gen_asset.py`，同一套 H3 权重 |
 | 分镜稿和 JSON 不一致 | 手改了 md | md 是渲染产物，只改 JSON |
 | 报 `W_BEAT_DENSE`，想拆段解决 | 以为"拆镜"等于"拆段" | 拆段必撞 `H-02` 下限（≥124 帧 / 5.167 秒），7.292 秒拆两段物理上不可能；改用段内 `cuts` |
