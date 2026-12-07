@@ -661,6 +661,111 @@ def check_v3_visual(doc, shots):
                     break
 
 
+# ══ 人物层（V2.5.3 新增）═══════════════════════════════════════════
+# 来源：v4 稿实跑暴露的三处硬伤——段 3 起学生整段消失、肩上手印落到老师胸口、
+#      段 8 末帧一根巨指伸进画面。三条都不是「字写错了」，而是「字写给了错的人，
+#      或者写在了物理上装不下那个人的景别里」。
+# 前面的 P 系列管「东西有没有卡、有没有归属」，这一组专管「人和景别配不配」。
+
+SIZE_TIGHT = ("close", "insert")
+GARMENT_WORDS = ("shirt", "t-shirt", "tee", "trousers", "jacket", "sleeve",
+                 "collar", "fabric", "checked", "plaid", "blazer", "uniform")
+BODY_MARK_WORDS = ("mark", "smudge", "stain", "scar", "handprint", "bruise")
+# v4 稿把场景也挂在 subjects 里（tag 3 = the guitar classroom），若不排掉，
+# 单人的段落会被算成「3 人同场」，P-08 就成了噪音。按名字里的场景词剔除。
+SCENE_NOUNS = ("room", "classroom", "hall", "corridor", "street", "office", "park",
+               "studio", "shop", "store", "cafe", "kitchen", "bedroom", "house",
+               "yard", "alley", "stage", "church", "temple", "forest", "beach",
+               "platform", "station", "school", "hospital", "library", "market")
+SUBJ_TAG_RE = re.compile(r"<\s*Subject\s*\d+\s*>")
+POSSESSIVE_RE = re.compile(r"\b(his|her|their|its)\b", re.I)
+
+
+def _hit_word(low, words):
+    """整词命中，返回第一个命中的词；tee 不会误吃 teen。"""
+    for w in words:
+        if re.search(r"\b%s\b" % re.escape(w), low):
+            return w
+    return ""
+
+
+def check_ensemble(doc, shots):
+    """P-08 特写装不下在场的人 / P-09 衣物与身体印记无主体归属 / W-18 只有代词没身份锚。"""
+    people = set()
+    prop_tags = set()
+    for p in (doc.get("props") or []):
+        try:
+            prop_tags.add(int(p.get("tag")))
+        except (TypeError, ValueError):
+            continue
+    for s in (doc.get("subjects") or []):
+        try:
+            t = int(s.get("tag"))
+        except (TypeError, ValueError):
+            continue
+        name = (s.get("name") or "").lower()
+        if t in prop_tags:
+            continue
+        if any(re.search(r"\b%s\b" % w, name) for w in SCENE_NOUNS):
+            continue
+        people.add(t)
+
+    for s in shots:
+        sid = s.get("id")
+        appear = []
+        for t in (s.get("appears") or []):
+            try:
+                t = int(t)
+            except (TypeError, ValueError):
+                continue
+            if t in people:
+                appear.append(t)
+
+        mirrors = [((s.get("size") or "").strip().lower(), s.get("desc") or "", "主镜")]
+        for c in (s.get("cuts") or []):
+            mirrors.append((((c.get("size") or "").strip().lower()),
+                            c.get("desc") or "",
+                            "切镜%ss" % c.get("after")))
+
+        # P-08：close / insert 切到锁骨或物体，只装得下一个人
+        sizes = [m[0] for m in mirrors if m[0]]
+        tight = [x for x in sizes if x in SIZE_TIGHT]
+        if len(appear) >= 2 and sizes and len(tight) * 2 >= len(sizes):
+            add(ERROR, "P-08", "段%s" % sid,
+                "本段 %d/%d 个镜是 close/insert，却声明 %d 人同场（%s）"
+                % (len(tight), len(sizes), len(appear), "/".join(tight)),
+                "特写切到锁骨或物体，物理上只装得下一个人，模型会把第二个人直接删掉——"
+                "v4 段 3 起学生就是这么没的。两人同场的段把 size 抬到 medium 以上；"
+                "真要贴脸就用 mcu + ots，并写明前景是谁的肩")
+
+        # P-09 / W-18：衣物与身体印记必须挂到人
+        for size_w, body, where in mirrors:
+            if not body:
+                continue
+            for sent in sentences(body):
+                low = sent.lower()
+                g = _hit_word(low, GARMENT_WORDS)
+                b = _hit_word(low, BODY_MARK_WORDS)
+                if not (g or b):
+                    continue
+                if SUBJ_TAG_RE.search(sent):
+                    continue
+                tag = "%s×%s" % (g, b) if (g and b) else (g or b)
+                if POSSESSIVE_RE.search(sent):
+                    add(WARN, "W-18", "段%s %s" % (sid, where),
+                        "衣物/印记句只有 his/her，没挂 <Subject n>（%s）：…%s…"
+                        % (tag, sent[:80]),
+                        "两人同场时 his 会被挂到最近的浅色衣服上；把主语写全，"
+                        "如「On the right shoulder of <Subject 2> (S2) sits …」")
+                else:
+                    add(ERROR, "P-09", "段%s %s" % (sid, where),
+                        "衣物/印记句既没 <Subject n> 也没所有格（%s）：…%s…"
+                        % (tag, sent[:80]),
+                        "把主语写死到具体的人：谁的肩、谁的衬衫。"
+                        "这种裸句模型只能按「最近的浅灰色衣服」挂——"
+                        "v4 就是把学生肩上的手印贴到了老师胸口")
+
+
 def check_official_fields(shots, doc=None):
     """F-01：按模式分流。挂参考图 = Ref2VA 六段式；纯文生 = T2VA 三字段。"""
     d = doc or {}
@@ -1049,6 +1154,7 @@ def main():
     if any("desc" in s for s in shots):
         check_props(doc, shots)
         check_v3_visual(doc, shots)
+        check_ensemble(doc, shots)
 
     # 分镜 v3（结构化：subjects + shots[].desc）—— 官方 8 项在脚本内代跑，不再甩锅
     is_v3 = bool(doc.get("subjects")) and any("desc" in s for s in shots)
