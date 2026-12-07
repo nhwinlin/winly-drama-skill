@@ -223,6 +223,11 @@ def main():
             print(line)
 
     if a.check:
+        if not OFFICIAL:
+            # 官方校验器没载入时 errs_total 恒为 0，绝不能报"全部通过"（V2.4.1）
+            print("\n× 官方校验器没载入（%s），本次没有校验任何东西——这不是通过" % _import_err)
+            print("  查 SequenceForge 插件路径：%s" % SF)
+            sys.exit(2)
         print("\n%s" % ("全部段落通过" if errs_total == 0 else "共 %d 条错误" % errs_total))
         sys.exit(0 if errs_total == 0 else 1)
 

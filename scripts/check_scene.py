@@ -14,11 +14,15 @@ check_scene.py —— 资产卡校验（P2 门 / P3 前置门）
                   场景必须有空镜声明；道具必须纯静物（不许有人、手、手持）
                   同一 key / file 不许重复（单实例锁，一物一卡）
   L3 分镜串景     storyboard 的 desc / cuts 里不许出现 must_not_have 的词
+  L4 槽位一致     分镜 <Picture k> 必须对得上配置 refs 的槽号，且参考图得在盘上
+                  （V2.4.1 新增：以前要到 run_ep.prep_refs 才查，那时图已经出完了）
 
 用法：
     python check_scene.py --project <作品根> [--spec assets.json] [--json storyboard.json]
+    python check_scene.py --project <作品根> --json <分镜.json> --config <出片配置.json>
 
-不带 --json 时只跑 L1 / L2（P2 阶段用）；带 --json 时连 L3 一起跑（P3 之后用）。
+不带 --json 时只跑 L1 / L2（P2 阶段用）；带 --json 时连 L3 一起跑（P3 之后用）；
+再带 --config 才跑 L4（P4 提交前必跑）。
 """
 import argparse
 import glob
@@ -91,12 +95,79 @@ def collect_descs(doc):
     return rows
 
 
+def check_slots(cfg_path, root, doc, assets, errs, warns):
+    """L4 槽位一致（V2.4.1）：分镜挂的 <Picture k> 必须对得上配置 refs，且图得在盘上。
+
+    以前这条要到 run_ep.prep_refs 才查——那时图已经按 20 秒一张出完了，
+    才发现「分镜挂了 4 张、配置只有 3 条」或者「槽 2 指向一个不存在的文件」。
+    """
+    try:
+        cfg = load(cfg_path)
+    except Exception as e:
+        errs.append("配置读不了：%s（%s）" % (cfg_path, e))
+        return
+
+    refs_dir = os.path.join(root, cfg.get("refs_dir") or r"资产卡\_refs")
+    slots = {}
+    for r in cfg.get("refs") or []:
+        s = r.get("slot")
+        if not isinstance(s, int) or not (1 <= s <= 5):
+            errs.append("配置 refs 槽号非法：%r（只许 1–5）" % (s,))
+            continue
+        if s in slots:
+            errs.append("配置 refs 槽号 %d 重复（两条参考图抢同一槽）" % s)
+            continue
+        slots[s] = r
+
+    print("\n--- L4 槽位一致 · %s ---" % os.path.basename(cfg_path))
+    if not slots:
+        errs.append("配置里没有 refs（一个参考图都没挂，Ref2VA 六段式无从对齐）")
+        return
+
+    used = set()
+    for s in doc.get("subjects") or []:
+        for p in (s.get("pics") or []):
+            used.add(p)
+
+    miss_slot = sorted(p for p in used if p not in slots)
+    for p in miss_slot:
+        errs.append("分镜引用 <Picture %s>，但配置里没有槽 %s 的参考图" % (p, p))
+        print("  × <Picture %s> 无对应参考图" % p)
+
+    miss_file = []
+    for s, r in sorted(slots.items()):
+        fn = r.get("file") or ""
+        if not fn:
+            errs.append("配置槽 %d 没写 file" % s)
+            miss_file.append(s)
+            continue
+        fp = os.path.join(refs_dir, fn)
+        if not os.path.exists(fp):
+            # 与 run_ep.prep_refs 同口径：_refs 里没有就回落到 资产卡-doubao\定稿\
+            alt = os.path.join(root, r"资产卡-doubao\定稿", fn)
+            if not os.path.exists(alt):
+                errs.append("配置槽 %d 的参考图不存在：%s（等出片才报就白出一批图）" % (s, fn))
+                print("  × 槽 %d 缺图 %s（_refs 与 定稿 都没有）" % (s, fn))
+                miss_file.append(s)
+
+    if not miss_slot and not miss_file:
+        print("  OK 分镜用到的 %d 个槽都有图（配置共 %d 槽）" % (len(used), len(slots)))
+
+    # W：assets.json 里建了卡，却没挂进本集 refs —— 这一集用不上就忽略，要用就是漏挂
+    names = " ".join(("%s %s %s" % (r.get("file") or "", r.get("as") or "",
+                                    r.get("label") or "")).lower() for r in slots.values())
+    for k in [x.get("key") for x in assets if x.get("key")]:
+        if str(k).lower() not in names:
+            warns.append("资产卡 %s 没挂进本集 refs（该集不用它可忽略；要用就是漏挂）" % k)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--project", required=True)
     ap.add_argument("--spec", default="")
     ap.add_argument("--json", default="", help="storyboard json，给了才跑 L3")
     ap.add_argument("--storyboard-dir", default="")
+    ap.add_argument("--config", default="", help="出片配置 json，给了才跑 L4 槽位一致")
     a = ap.parse_args()
 
     root = os.path.abspath(a.project)
@@ -258,7 +329,8 @@ def main():
         if n > 1:
             errs.append("file %s 被 %d 张卡共用（一物一卡，不许一张图当两件东西）" % (f, n))
 
-    # L3 分镜串景
+    # 分镜文档：L3 / L4 共用同一份
+    doc = None
     if a.json:
         sj = a.json
         if not os.path.isabs(sj):
@@ -270,6 +342,9 @@ def main():
             errs.append("找不到分镜 %s" % a.json)
         else:
             doc = load(sj)
+
+    # L3 分镜串景
+    if doc is not None:
             all_not = []
             for x in scenes:
                 all_not += x.get("must_not_have") or []
@@ -285,13 +360,20 @@ def main():
             if not nbad:
                 print("  OK %d 段正文（含 cuts）无场景禁物" % len(rows))
 
+    # L4 槽位一致：分镜 <Picture k> ↔ 配置 refs ↔ 图是否在盘上
+    if a.config and doc is not None:
+        check_slots(a.config, root, doc, spec.get("assets") or [], errs, warns)
+    elif a.config:
+        warns.append("给了 --config 但没给 --json，L4 槽位一致没跑")
+
     print("\n" + "-" * 74)
     for e in errs:
         print("  E  %s" % e)
     for w in warns:
         print("  W  %s" % w)
     if not errs and not warns:
-        print("  全绿：场景四查、道具单实例锁、分镜串景三层一致")
+        print("  全绿：场景四查、道具单实例锁、分镜串景%s一致"
+              % ("、槽位" if a.config else " 三层"))
     print("  错误 %d　提示 %d" % (len(errs), len(warns)))
     return 0 if not errs else 1
 

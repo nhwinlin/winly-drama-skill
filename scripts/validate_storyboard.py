@@ -659,6 +659,48 @@ def check_refs(doc):
 
 
 # ==========================================================================
+# 五、v3 稿的官方六段式代跑（V2.4.1 新增）
+# ==========================================================================
+
+def check_v3_official(doc, shots):
+    """v3 结构化稿也要把官方 8 项跑掉，别让单跑本脚本变成假绿灯。
+
+    历史病灶：v3 分支原来只打印一句「官方检查请跑 mk_prompt.py」，然后照着
+    errs 为空就输出「可以提交」。结果是字数下限、<d> 标签、声景、配乐这些
+    一项没查，门却报绿。这里直接委托 mk_prompt 逐段组装 + 官方校验。
+
+    返回 True 表示官方 8 项确实跑过了；False 表示没跑起来（已记 WARN，不再报绿）。
+    """
+    try:
+        import mk_prompt as MK
+    except Exception as e:
+        add(WARN, "OFF-00", "整份", "官方六段式检查没跑起来：%s" % e,
+            "本脚本与 mk_prompt.py 同目录时才能代跑；否则必须另跑 mk_prompt.py <json> --check")
+        return False
+
+    if not getattr(MK, "OFFICIAL", None):
+        add(WARN, "OFF-00", "整份",
+            "官方校验器 prompts.py 未载入（%s）" % getattr(MK, "_import_err", "未知原因"),
+            "确认 SequenceForge 插件在位；此时官方 8 项等于没查")
+        return False
+
+    ran = 0
+    for sh in shots:
+        text, _fields = MK.assemble_one(doc, sh)
+        fr = MK.legal_frames(sh.get("seconds") or 0)
+        r = MK.OFFICIAL.validate_text(text, "Ref2VA", fr / MK.FPS, frames=fr)
+        for x in (r.get("errors") or []):
+            add(ERROR, x.get("code") or "OFF", "段%s" % sh.get("id"),
+                x.get("message") or "", "按官方提示改这一段正文（字数/标签/声景/配乐）")
+        for x in (r.get("warnings") or []):
+            add(WARN, x.get("code") or "OFF", "段%s" % sh.get("id"),
+                x.get("message") or "", "核对无误可放行")
+        ran += 1
+    print("\n（已代跑官方六段式校验：%d 段）" % ran)
+    return True
+
+
+# ==========================================================================
 # 主流程
 # ==========================================================================
 
@@ -695,12 +737,11 @@ def main():
     check_compass(shots)
     check_handoff(doc, shots)
 
-    # 分镜 v3（结构化：subjects + shots[].desc）—— 官方格式交给 mk_prompt.py 组装后再校
+    # 分镜 v3（结构化：subjects + shots[].desc）—— 官方 8 项在脚本内代跑，不再甩锅
     is_v3 = bool(doc.get("subjects")) and any("desc" in s for s in shots)
+    official_ran = False
     if is_v3:
-        print("\n! 这是分镜 v3 结构化格式，官方六段式检查请跑：")
-        print("    python mk_prompt.py 本文件 --check")
-        print("  （本脚本已跑完物理约束与内容禁令）")
+        official_ran = check_v3_official(doc, shots)
     else:
         check_official_fields(shots, doc)
         check_ref_length(shots, doc, fps)
@@ -741,6 +782,13 @@ def main():
             print("  %-10s %d 条" % (k, stat[k]))
 
     if not errs:
+        if is_v3 and official_ran:
+            print("\n全绿：%d 条违规，%d 条提示。物理 + 内容 + 官方六段式 8 项都过，可以进 P4。" % (len(errs), len(warns)))
+            sys.exit(0)
+        if is_v3:
+            print("\n物理与内容检查通过，但官方六段式 8 项没跑起来——这不是全绿。")
+            print("  先跑：python mk_prompt.py 本文件 --check")
+            sys.exit(3)
         print("\n全绿：%d 条违规，%d 条提示。可以提交。" % (len(errs), len(warns)))
         sys.exit(0)
     print("\n不通过：%d 条违规必须先改。" % len(errs))

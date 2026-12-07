@@ -218,7 +218,9 @@ def build_segments(cfg):
 def validate_all(sbfile, doc, texts):
     """两道校验：物理/内容禁令 + 官方六段式。任一红线即退出。"""
     print("\n校验 A 物理与内容禁令")
-    rc = subprocess.run([sys.executable, os.path.join(SCRIPTS, "validate_storyboard.py"), sbfile],
+    # 必须用本 skill 的脚本（HERE），不能用作品目录里的 SCRIPTS——那底下可能躺着一份
+    # 旧版 validate_storyboard.py，跑的是上一代规则还照样报绿（V2.4.1 修）。
+    rc = subprocess.run([sys.executable, os.path.join(HERE, "validate_storyboard.py"), sbfile],
                         capture_output=True, text=True, encoding="utf-8")
     tail = [l for l in (rc.stdout or "").splitlines() if l.strip().startswith(("×", "不通过", "全绿"))]
     for l in tail[:6]:
@@ -604,6 +606,13 @@ def main():
     print("  作品 %s" % SRC)
     print("=" * 74)
 
+    # 稿子先校、环境后锁（V2.4.1）。build_segments + validate_all 纯本地、毫秒级，
+    # 放前面才能先暴露「段 2 缺 handoff」这类错；否则得先把工作流指纹、节点契约对齐、
+    # 甚至等 ComfyUI 起来（wait_ready），才看得见稿子的错。
+    sbfile = os.path.join(SRC, cfg["storyboard"])
+    doc, texts = build_segments(cfg)
+    validate_all(sbfile, doc, texts)
+
     wf, actual_md5, waived = lock_workflow(cfg, a.unlock_once, a.accept_fingerprint)
     lock_nodes(wf, cfg)
     if a.dry_run:
@@ -611,10 +620,6 @@ def main():
     else:
         wait_ready()
         lock_classes(cfg)
-
-    sbfile = os.path.join(SRC, cfg["storyboard"])
-    doc, texts = build_segments(cfg)
-    validate_all(sbfile, doc, texts)
 
     total = sum(round(float(s["seconds"]) * 24) for s in doc["shots"])
     print("\n提交计划")

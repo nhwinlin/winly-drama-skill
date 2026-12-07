@@ -1,7 +1,7 @@
 ---
 name: winly-drama
 description: |
-  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.4.0。本地 MiniMax H3 出片。
+  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.4.1。本地 MiniMax H3 出片。
   丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图（场景四查 + 道具卡）→ 拆分镜（直出 v3 JSON）→
   前端机检 → 提交 ComfyUI 出片 → 后端抽帧质检。
   用于：Winly Drama / 出片 / 跑片 / 一条龙 / 丢小说进去 / 拆分镜 / 写剧本 / 改编成片 /
@@ -10,7 +10,7 @@ description: |
   道具一致性 / 道具漂 / 手里东西换手 / 段间站位漂 / 反打盲区 / 那把吉他变了 / 物件变样 /
   资产图 / 人物卡 / 场景卡 / 道具卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.4.0
+version: 2.4.1
 agent_created: true
 ---
 
@@ -35,7 +35,7 @@ P0 立项锁  →  P1 剧本  →  P2 资产  →  P3 分镜  →  P4 前端校�
 |---|---|---|---|
 | **P0** 立项锁 | 用户的需求 | 锁台账（素材来源/画幅/段缝/画风） | 四项未锁 = 不开始 |
 | **P1** 剧本 | 小说原文 / 已有剧本 | 分集分场剧本 md | 台词体检不过 = 不进 P3 |
-| **P2** 资产 | 剧本里的人物 / 场景 / 关键道具 | `资产卡\_refs\` 下的图 | **场景四查不过 = 不进 P3**；**道具缺 state 或带人手 = 不进 P3**；主角卡缺失 = 不进 P5 |
+| **P2** 资产 | 剧本里的人物 / 场景 / 关键道具 | `资产卡\_refs\` 下的图 | **场景四查不过 = 不进 P5**；**道具缺 state 或带人手 = 不进 P5**；主角卡缺失 = 不进 P5（图没好照样能先写 P3，见下） |
 | **P3** 分镜 | 剧本 + 资产卡 | `storyboard-v3.json` | 帧数不在网格 = 不改；**多段缺 blocking / 段 2 起缺 handoff = 不改** |
 | **P4** 前端校验 | v3 JSON + 配置 | 校验报告（`E_*` 清零） | 有 E 级 = 不提交 |
 | **P5** 出片 | 配置 + 图 | `成片\*.mp4` | 三道锁不过 = 不跑 |
@@ -388,19 +388,23 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 
 ## 七、P4 前端校验（第一道检验）
 
-五道一起跑，全过才允许提交。一条命令跑前三道：
+**五道全过才允许提交。** `check_all.py` 能一键跑前四道（第 4 道要带 `--config`），第五道人眼它替不了：
 
 ```powershell
-& $PY "$S\scripts\check_all.py" --project $P --json EP01-P1-琴行-v4.json
+& $PY "$S\scripts\check_all.py" --project $P --json EP01-P1-琴行-v4.json --config "$P\剧本\EP01-P1-配置.json"
 ```
+
+不带 `--config` 时它只跑前三道，结尾会明说「第 4 道没跑，结论还不是可提交」——**别把前三道全绿当成可以提交**。
 
 | 命令 | 查什么 | 通过标准 |
 |---|---|---|
-| `validate_storyboard.py <json>` | 帧数网格、单段上限、槽号、主体一致性、禁令词、**房间基准 H-07、末态交接 H-08、罗盘/画面左右 F-04** | 0 违规 |
-| `mk_prompt.py <json>` | 组装六段式 + 官方格式校验 | `E_*` 清零 |
-| `check_scene.py --project <P> --json <json>` | 场景四查三层 + **道具单实例锁 + 反打卡** + 分镜串景 | L1/L2/L3 无 E |
-| `run_ep.py --config <cfg> --project $P --dry-run` | 三道锁 + 组装 + 双校验，**不提交** | 三道锁全过 |
+| `validate_storyboard.py <json>` | 帧数网格、单段上限、槽号、主体一致性、禁令词、**房间基准 H-07、末态交接 H-08、罗盘/画面左右 F-04**；v3 稿还会**代跑官方六段式 8 项**（2.4.1） | 0 违规；官方没跑起来时退出码 3，不算绿 |
+| `mk_prompt.py <json> --check` | 组装六段式 + 官方格式校验 | `E_*` 清零；校验器没载入时退出码 2，**不许报"全部通过"** |
+| `check_scene.py --project <P> --json <json> --config <cfg>` | 场景四查三层 + **道具单实例锁 + 反打卡** + 分镜串景 + **L4 槽位一致**（分镜 `<Picture k>` ↔ 配置 refs ↔ 图在不在盘上） | L1–L4 无 E |
+| `run_ep.py --config <cfg> --project $P --dry-run` | **先校稿子**（`validate` A + 官方 B），再跑三道锁，**不提交** | 稿子与三道锁全过 |
 | 人眼过一遍 `.md` | 段 2 起的交接快照对不对、手里东西有没有换手 | 逐段对得上 |
+
+**2.4.1 修的两处顺序**：`run_ep.py` 改成「稿子先校、环境后锁」——以前锁一锁二排在前面，稿子里缺 `handoff` 也得先把工作流指纹和节点契约对上（非 dry-run 还要等 ComfyUI 起来）才看得见。另外 `run_ep.py` 的校验 A 改用 skill 自己的 `scripts\validate_storyboard.py`，不再用作品目录里的副本：那份旧脚本跑的是上一代规则，会对着有错的稿子报「全绿」。
 
 **这一层查的是"稿子对不对"**：帧数、结构、槽号、字数、语法、这个场景是不是这场戏那个地方、这件东西是不是那件东西。查不出画面好不好看。
 
@@ -525,6 +529,9 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 | **同一件道具在桌上一个、手里又一个** | 两件道具共用一张卡，或一件道具建了两张卡 | 单实例锁：一物一卡一 key，`check_scene.py` 查 key/file 重复 |
 | **反打镜头里房间像换了一间** | 单张场景卡只拍到一面墙，背面是盲区 | 需要反打的场景加 `reverse`（160°~180°，同焦段同光向），空镜、无人物 |
 | 道具图上多出一只手（片里也跟着多手） | 道具提示词里写了 `held in his hand` / `fingers on the neck` | 道具图只写物件本身；`check_scene.py` 报人/手即 E |
+| **`run_ep --dry-run` 报全绿，而稿子明明缺 `handoff`** | 校验 A 跑的是**作品目录里的旧副本**（`剧本\原著版\validate_storyboard.py`），不是 skill 的脚本 | 2.4.1 已固定用 `scripts\validate_storyboard.py`；作品目录里那份旧副本删掉，别再留 |
+| 单跑 `validate_storyboard.py` 报「可以提交」，字数/声景/配乐其实没查 | v3 分支原来把官方 8 项甩给 `mk_prompt`，自己照样按 `errs==0` 报绿 | 2.4.1 已在同一进程里代跑官方 8 项；跑不起来时退出码 3，不算绿 |
+| 图都出完了才发现"分镜挂了 4 张、配置只有 3 条" | 槽位一致性原先要到 `run_ep.prep_refs` 才查 | `check_scene.py` 的 L4（带 `--config`）在 P4 就拦 |
 
 ---
 
@@ -545,11 +552,14 @@ $PY = 'D:\comfyui_V10.3_整合版（绘世）\python\python.exe'
 & $PY "$S\scripts\check_scene.py" --project $P
 & $PY "$S\scripts\check_scene.py" --project $P --json "$P\剧本\EP01-P1-琴行-v4.json"
 
+# 资产 + 分镜 + 槽位（L4 要 --config：分镜挂的图必须真在盘上）
+& $PY "$S\scripts\check_scene.py" --project $P --json "$P\剧本\EP01-P1-琴行-v4.json" --config "$P\剧本\EP01-P1-配置.json"
+
 # 分镜 → 人读稿
 & $PY "$S\scripts\render_md.py" "$P\剧本\EP01-P1-琴行-v3.json"
 
-# 一键前端校验（分镜硬规则 + 六段式组装 + 资产卡）
-& $PY "$S\scripts\check_all.py" --project $P --json EP01-P1-琴行-v4.json
+# 一键前端校验（分镜硬规则 + 官方 8 项 + 六段式组装 + 资产卡 + 槽位 + 出片预演）
+& $PY "$S\scripts\check_all.py" --project $P --json EP01-P1-琴行-v4.json --config "$P\剧本\EP01-P1-配置.json"
 
 # 前端校验（逐道单独跑）
 & $PY "$S\scripts\validate_storyboard.py" "$P\剧本\EP01-P1-琴行-v3.json"
@@ -680,6 +690,7 @@ git -C $S push
 
 | 版本 | 改了什么 |
 |---|---|
+| 2.4.1 | 修四处「校验躲在假的绿灯后面」：① `validate_storyboard.py` 的 v3 分支改为**代跑官方六段式 8 项**（原来只甩一句"请跑 mk_prompt"，然后照样输出"可以提交"），跑不起来时退出码 3 不算绿；② `mk_prompt.py --check` 在官方校验器没载入时改报**退出码 2**（原来 `errs_total` 恒 0 会报"全部段落通过"）；③ `run_ep.py` 改成**稿子先校、环境后锁**，且校验 A 固定用 skill 自己的 `scripts\validate_storyboard.py`（原来用 `SCRIPTS` 变量指向作品目录，跑的是那里的旧副本）；④ `check_scene.py` 新增 **L4 槽位一致**（分镜 `<Picture k>` ↔ 配置 refs ↔ 图在盘上，含 `_refs`/`定稿` 双目录回落），`check_all.py` 增加第 4 道 `run_ep --dry-run`（带 `--config` 才跑）并改掉"全绿就可以进 P5"的话术 |
 | 2.4.0 | 整包 vendor 漫剧老李 V8.2.0-SLIM（`vendor/manju-laoli/`，MIT，只读镜像）并新增第十七节：适用 13 条 / 不适用 6 条覆盖表 + 消化标准动作。他 5 条判据与我们物理冲突（七段式、C33 焦段、C1 30 秒、A 锁、M0 不持有图），所以是"镜像 + 逐条适配"，不是替换流程 |
 | 2.3.0 | 融 A 档四条（出处漫剧老李 V8.2.0-SLIM，全部不依赖 Seedance）：① 分镜加顶层 `blocking` 房间基准 + 段 2 起 `handoff` 末态交接快照（`validate_storyboard.py` 新增 H-07 / H-08 / W-09）；② 禁罗盘角度与画面左右（新增 `COMPASS_BAN`，报 F-04）；③ `assets.json` 新增 `kind=prop` 与场景 `reverse`（道具单实例锁 + 反打盲区母版，`check_scene.py` 扩两支、`gen_asset.py` 自检同步）；④ 新增 `check_all.py` 一键跑三道门，P4 从四道门升为五道门；`render_md.py` 渲染房间基准与交接快照 |
 | 2.2.0 | 加「场景卡四查」：`assets.json` 的场景必须写 `place/view/must_have/must_not_have`；新增 `check_scene.py` 三层校验（清单完整性 / 提示词自洽 / 分镜串景）；`gen_asset.py` 提交前先跑自检，不过就一张都不提交；写明"H3 无负向提示词，否定句没用"；P4 从三道门升为四道门 |
