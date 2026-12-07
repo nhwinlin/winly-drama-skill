@@ -9,7 +9,7 @@ description: |
   新作品出片 / 换一部戏做片 / 对账 / storyboard / shot list。
   不用于：纯写小说正文（novel-core）、只写剧本不拍（novel-script）、
   云端 Seedance 投喂（short-drama-director）、不绑 H3 的通用分镜（novel-storyboard）。
-version: 1.2.0
+version: 1.2.1
 agent_created: true
 ---
 
@@ -305,3 +305,35 @@ $P  = '<作品根>'
 
 资产图 → 分镜里 `subjects[].pics` 对齐槽号 → 出片配置 `refs` 对齐槽号 → 空跑。
 这三处的槽号必须一致，错一个就是把人脸接到场景上。
+
+## 十四、版本与同步（改完必须做，不许跳过）
+
+**规矩一：改就升版本。** frontmatter 的 `version` 必须递增，不许原地改。补一句话、修一个错字都算。
+
+| 改动性质 | 怎么升 | 例子 |
+|---|---|---|
+| 补内容、修 bug、加脚本 | 第三位 +1 | 1.2.0 → 1.2.1 |
+| 换引擎、加新流程、改结构 | 第二位 +1 | 1.2.1 → 1.3.0 |
+| 推倒重写、不兼容 | 第一位 +1 | 1.3.0 → 2.0.0 |
+
+**规矩二：改就推仓库。** 本机 skill 目录已经是 git 仓库，remote 指向 GitHub。
+
+```powershell
+$S = "C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\winly-drama"
+git -C $S status            # 先看改了什么
+git -C $S add -A
+git -C $S commit -m "chore: v1.2.1 补充版本与同步规则"
+git -C $S push
+```
+
+仓库：`https://github.com/nhwinlin/winly-drama-skill`（public，main 分支）
+
+**规矩三：推完核对远端。** commit 成功不等于推上去了，看一眼 raw。
+
+```powershell
+(Invoke-WebRequest "https://raw.githubusercontent.com/nhwinlin/winly-drama-skill/main/SKILL.md" -UseBasicParsing).Content -split "`n" | Select-String "^version:"
+```
+
+**不推会怎样。** 本机改了、仓库没改，换台机器拉下来的就是旧版；下次对着旧版改，等于把这轮的修复重新丢掉一次。
+
+**别推的东西**：`__pycache__`、`*.pyc`、任何作品产出（成片、资产卡、台账）都不属于这个仓库，已在 `.gitignore` 里挡住。仓库里只有工具和规范，不含任何一部戏的素材。

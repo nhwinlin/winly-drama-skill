@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# 本地临时
+*.log
+*.tmp
+
+# 系统
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 作品产出（不属于工具仓库，绝不入库）
+out/
+output/
+*.mp4
+*.wav
