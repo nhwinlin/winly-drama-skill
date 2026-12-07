@@ -8,7 +8,7 @@ description: |
   低精度样片 / 分镜校验 / 角色漂 / 人物漂 / 对白被吞 / 一个镜头里多出一个人 /
   资产图 / 人物卡 / 场景卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.1.0
+version: 2.1.1
 agent_created: true
 ---
 
@@ -198,7 +198,7 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 ```
 
 - `seconds` 必须落在 **17k+5 帧网格**：5.167 / 5.875 / 6.583 / 7.292 / 8.0 / 8.71 / 9.42 / 10.125
-- **单段 ≤10 秒**，10.8 秒模型撑不住，会把后面的镜头吞成定格
+- **单段 ≥124 帧（5.167 秒）、≤240 帧（10 秒），两头都是硬规则**。低于 124 帧 `H-02` 直接报违规；10.8 秒模型撑不住，会把后面的镜头吞成定格
 - `pics` 是参考图槽号（1–5），决定 `<Picture k>` 编号，必须与挂图顺序一致
 - `appears` 写本段出场的主体 tag，执行器按它决定挂哪几张图——**不在场的不给图**
 - 完整含注释版：`templates\storyboard-v3.example.json`
@@ -212,12 +212,33 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 | 朝向 | **固定物锚**：面对门口 / 背对窗 / 身体朝她转了半圈 | `at the left of frame`、`画面右侧` |
 | 景别 | **裁切线**：头顶到腰际之间切断 | `中景`、`特写`、`50mm` |
 | 运镜 | `Push In` / `Pan Left` / `Static Shot` / `Arc Shot` + 幅度 + 速度 | 焦段、机位高度当运镜 |
-| 切镜 | `[Shot 2] At 00:03.500, the shot cuts to` | `At about 1 second`、给 `[Shot 1]` 加时间 |
+| 切镜 | JSON 里写 `cuts` 字段（见下节），渲染成 `[Shot 2] At 00:03.750, the shot cuts to` | `At about 1 second`、给 `[Shot 1]` 加时间、在 `desc` 里手写 `[Shot 1]` |
 | 声音 | 1–4 句具体声源 | `Room tone.` 一句话交差 |
 | 配乐 | 配器+速度+力度，或 `N/A` | tense / sad / 紧张 / 悲伤 |
 | 长度 | 7.29 秒段 **146–510 词** | 低于下限（模型自己填内容补空） |
 
 **一段一个主要动作。** 写第二个动作等于两个都不做。
+
+### 段内切镜（句子太密时唯一的正解）
+
+单镜超过 4 句会报 `W_BEAT_DENSE`。解法是在**同一段内**切镜，不是把一段拆成两个短段：
+
+```json
+{
+  "id": 1, "seconds": 7.292, "appears": [1,2,3],
+  "desc": "第一镜正文，不要自己写 [Shot 1]",
+  "cuts": [
+    {"after": 3.5, "desc": "第二镜正文"}
+  ]
+}
+```
+
+- `desc` 就是第 1 镜，**绝对不要加 `[Shot 1]` 前缀**——`mk_prompt` 组装时会自动加，写了就重复
+- `cuts[].desc` 是第 2 镜正文；要三镜就再放一条，`after` 填**上一镜**的秒数
+- `after` 会被 `legal_frames` 规整到帧网格，`3.5` → 90 帧 → 渲染成 `At 00:03.750`
+- 段长、帧数、段总数、总时长全部不变，只影响段内切点与句数分布
+- **不要拆段**：把 7.292 秒拆成两个 3.75 秒会撞 `H-02` 下限（124+124=248 帧已超上限），这条路物理上走不通
+- 句数按 `[.!?。！？]` 切，**台词里的标点也算一句**：`<d>[Chinese] 怎么了？</d>` 就占 1 句
 
 ### 三大红线
 
@@ -354,6 +375,9 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 | 找不到成片 | B 节点无 SaveVideo | 扫 `ComfyUI\output` 下新 mp4 |
 | 脸和片子对不上 | 资产图用了别的模型 | 用 `gen_asset.py`，同一套 H3 权重 |
 | 分镜稿和 JSON 不一致 | 手改了 md | md 是渲染产物，只改 JSON |
+| 报 `W_BEAT_DENSE`，想拆段解决 | 以为"拆镜"等于"拆段" | 拆段必撞 `H-02` 下限（≥124 帧 / 5.167 秒），7.292 秒拆两段物理上不可能；改用段内 `cuts` |
+| 报 `W_NEG_CN` 但正文找不到否定词 | 台词里有"怪不得 / 恨不得 / 巴不得 / 舍不得"，`不得` 命中官方正则 | 已知误报，可放行；要清零就把台词换成同义说法 |
+| 提交后段内看不到切点 | 在 `desc` 里手写了 `[Shot 1]`，或把切点写成段落级 | `desc` 只写第 1 镜正文，切点全部放进 `cuts[]` |
 
 ---
 
