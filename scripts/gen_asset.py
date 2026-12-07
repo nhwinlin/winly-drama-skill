@@ -1,0 +1,228 @@
+# -*- coding: utf-8 -*-
+"""
+Winly Drama · 资产图生成（MiniMax H3 生图）
+
+没有资产图就跑这个，别拿别的模型凑。它和出片用的是同一套 H3 权重，
+所以生成出来的脸和片子里的脸是同一个体系。
+
+用法：
+    python gen_asset.py --project <作品根> [--spec 资产清单.json] [--dry-run] [--only C01,S01]
+
+默认清单位置：<作品根>\\剧本\\assets.json
+清单格式见 templates\\assets.example.json
+"""
+import argparse
+import io
+import json
+import os
+import shutil
+import sys
+import time
+import urllib.error
+import urllib.request
+
+API = "http://127.0.0.1:8188"
+CF = os.environ.get("WINLY_COMFYUI") or r"D:\comfyui_V10.3_整合版（绘世）\ComfyUI"
+
+MODEL_DIRS = {"unet": "diffusion_models", "clip": "text_encoders", "vae": "vae"}
+
+DEFAULT_NEG = (
+    "cartoon, anime, cgi, 3d render, plastic skin, airbrushed, over-smoothed, beautified, "
+    "different faces, inconsistent identity, deformed hands, extra fingers, missing fingers, "
+    "text, labels, watermark, logo"
+)
+
+DEFAULTS = {
+    "w": 2048, "h": 2048, "steps": 6, "cfg": 1.0, "seed": 44,
+    "sampler": "euler", "scheduler": "simple", "denoise": 1.0,
+    "unet": "minimax\\minimax_h3_image_pruned-Q8_0.gguf",
+    "clip": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+    "clip_type": "minimax",
+    "vae": "minimax_h3_image_vae_fp16.safetensors",
+    "device_unet": "cuda:0",
+    "device_clip": "cuda:1",
+    "negative": DEFAULT_NEG,
+}
+
+
+def model_path(kind, name):
+    return os.path.join(CF, "models", MODEL_DIRS[kind], name.replace("\\", os.sep))
+
+
+def http_json(path, payload=None, timeout=180):
+    if payload is None:
+        return json.loads(urllib.request.urlopen(API + path, timeout=timeout).read())
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(API + path, data=data,
+                                 headers={"Content-Type": "application/json"})
+    return json.loads(urllib.request.urlopen(req, timeout=timeout).read())
+
+
+def check_env(d):
+    ok = True
+    print("== 环境检查 ==")
+    for kind in ("unet", "clip", "vae"):
+        p = model_path(kind, d[kind])
+        if os.path.exists(p):
+            print("  [OK] %s  %s" % (kind, os.path.basename(p)))
+        else:
+            print("  [缺] %s  %s" % (kind, p))
+            ok = False
+    try:
+        oi = http_json("/object_info", timeout=120)
+        need = ["UnetLoaderGGUFMultiGPU", "MiniMaxH3ImageConditioning",
+                "ConditioningZeroOut", "CLIPLoaderMultiGPU", "VAELoader",
+                "KSampler", "VAEDecode", "SaveImage"]
+        miss = [c for c in need if c not in oi]
+        print("  节点 %s" % ("齐备" if not miss else "缺 %s" % miss))
+        ok = ok and not miss
+    except Exception as e:
+        print("  [×] 连不上 ComfyUI：%s" % e)
+        ok = False
+    return ok
+
+
+def build(asset, d):
+    p = asset["prompt"].strip()
+    prefix = "资产/%s" % asset["key"]
+    return {
+        "1": {"class_type": "UnetLoaderGGUFMultiGPU",
+              "inputs": {"unet_name": d["unet"], "device": d["device_unet"]}},
+        "2": {"class_type": "CLIPLoaderMultiGPU",
+              "inputs": {"clip_name": d["clip"], "type": d["clip_type"],
+                         "device": d["device_clip"]}},
+        "3": {"class_type": "VAELoader", "inputs": {"vae_name": d["vae"]}},
+        "20": {"class_type": "MiniMaxH3ImageConditioning",
+               "inputs": {"clip": ["2", 0], "prompt": p,
+                          "width": int(asset.get("w") or d["w"]),
+                          "height": int(asset.get("h") or d["h"]),
+                          "vae": ["3", 0]}},
+        "21": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["20", 0]}},
+        "30": {"class_type": "KSampler",
+               "inputs": {"model": ["1", 0], "positive": ["20", 0], "negative": ["21", 0],
+                          "latent_image": ["20", 1],
+                          "seed": int(asset.get("seed") or d["seed"]),
+                          "steps": int(d["steps"]), "cfg": float(d["cfg"]),
+                          "sampler_name": d["sampler"], "scheduler": d["scheduler"],
+                          "denoise": float(d["denoise"])}},
+        "31": {"class_type": "VAEDecode", "inputs": {"samples": ["30", 0], "vae": ["3", 0]}},
+        "32": {"class_type": "SaveImage",
+               "inputs": {"images": ["31", 0], "filename_prefix": prefix}},
+    }
+
+
+def wait(pid, limit=900):
+    t0 = time.time()
+    while time.time() - t0 < limit:
+        try:
+            h = http_json("/history/" + pid, timeout=30)
+        except Exception:
+            h = {}
+        if pid in h:
+            imgs = []
+            for _nid, o in (h[pid].get("outputs") or {}).items():
+                for im in (o.get("images") or []):
+                    imgs.append(im)
+            return h[pid].get("status", {}).get("status_str"), imgs
+        el = int(time.time() - t0)
+        print("    ... %02d:%02d" % (el // 60, el % 60), end="\r")
+        time.sleep(5)
+    return "TIMEOUT", []
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--project", required=True, help="作品根目录")
+    ap.add_argument("--spec", default="", help="资产清单 json，默认 <作品根>\\剧本\\assets.json")
+    ap.add_argument("--out", default="", help="输出目录，默认清单里的 out_dir")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--only", default="", help="只跑这些 key，逗号分隔")
+    a = ap.parse_args()
+
+    root = os.path.abspath(a.project)
+    spec_file = a.spec or os.path.join(root, "剧本", "assets.json")
+    if not os.path.exists(spec_file):
+        print("× 清单不存在：%s" % spec_file)
+        print("  从 templates\\assets.example.json 抄一份改名即可")
+        sys.exit(2)
+
+    spec = json.load(io.open(spec_file, encoding="utf-8"))
+    d = dict(DEFAULTS)
+    d.update(spec.get("defaults") or {})
+
+    out_dir = a.out or os.path.join(root, spec.get("out_dir") or r"资产卡\_refs")
+    assets = spec.get("assets") or []
+    if a.only:
+        want = {x.strip() for x in a.only.split(",") if x.strip()}
+        assets = [x for x in assets if x.get("key") in want]
+
+    print("=" * 70)
+    print("  资产图生成 · %d 项" % len(assets))
+    print("  作品 %s" % root)
+    print("  输出 %s" % out_dir)
+    print("=" * 70)
+
+    if not check_env(d):
+        print("\n× 环境不齐，先解决上面标 [] 的项")
+        sys.exit(1)
+
+    if a.dry_run:
+        print("\n== 计划 ==")
+        for x in assets:
+            print("  %-8s %-6s %dx%d  %s" %
+                  (x.get("key"), x.get("kind", ""),
+                   int(x.get("w") or d["w"]), int(x.get("h") or d["h"]),
+                   os.path.basename(x.get("file") or "")))
+        print("\n--dry-run 结束，未提交。")
+        return 0
+
+    os.makedirs(out_dir, exist_ok=True)
+    ledger = os.path.join(root, "_台账", "assets")
+    os.makedirs(ledger, exist_ok=True)
+    stamp = time.strftime("%Y%m%d_%H%M%S")
+    rows = []
+
+    for i, x in enumerate(assets, 1):
+        key = x.get("key") or ("A%02d" % i)
+        print("\n[%d/%d] %s" % (i, len(assets), key))
+        try:
+            r = http_json("/prompt", {"prompt": build(x, d), "client_id": "winly-asset"})
+        except urllib.error.HTTPError as e:
+            print("  × 提交失败 HTTP %s" % e.code)
+            print("    " + e.read().decode("utf-8", "replace")[:600])
+            rows.append({"key": key, "status": "submit_failed"})
+            continue
+        if r.get("node_errors"):
+            print("  × node_errors %s" % json.dumps(r["node_errors"], ensure_ascii=False)[:400])
+            rows.append({"key": key, "status": "node_error"})
+            continue
+        pid = r["prompt_id"]
+        print("  已提交 %s" % pid)
+        st, imgs = wait(pid)
+        print("\n  %s" % st)
+        if not imgs:
+            rows.append({"key": key, "status": st, "prompt_id": pid})
+            continue
+        im = imgs[0]
+        src = os.path.join(CF, "output", im.get("subfolder", ""), im["filename"])
+        dst_name = x.get("file") or (key + ".png")
+        dst = os.path.join(out_dir, dst_name)
+        if os.path.exists(src):
+            shutil.copy2(src, dst)
+            print("  → %s" % dst)
+            rows.append({"key": key, "status": st, "src": src, "dst": dst,
+                         "prompt_id": pid})
+        else:
+            print("  × 找不到落盘文件 %s" % src)
+            rows.append({"key": key, "status": "missing_file", "src": src})
+
+    with io.open(os.path.join(ledger, "gen_%s.json" % stamp), "w", encoding="utf-8") as f:
+        json.dump({"spec": spec_file, "out_dir": out_dir, "rows": rows},
+                  f, ensure_ascii=False, indent=2)
+    done = sum(1 for r in rows if r.get("dst"))
+    print("\n完成 %d/%d，台账 _台账\\assets\\gen_%s.json" % (done, len(assets), stamp))
+    return 0 if done == len(assets) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

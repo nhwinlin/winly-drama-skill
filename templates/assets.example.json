@@ -1,0 +1,43 @@
+{
+  "_note": "资产图清单模板。复制到 <作品根>\\剧本\\assets.json，改 assets 数组即可。",
+  "out_dir": "资产卡\\_refs",
+
+  "defaults": {
+    "w": 2048,
+    "h": 2048,
+    "_尺寸_说明": "角色卡 2048×2048 方图；场景空镜 2048×1152。可按项覆盖。",
+
+    "steps": 6,
+    "cfg": 1.0,
+    "seed": 44,
+    "sampler": "euler",
+    "scheduler": "simple",
+    "denoise": 1.0,
+
+    "unet": "minimax\\minimax_h3_image_pruned-Q8_0.gguf",
+    "clip": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
+    "clip_type": "minimax",
+    "vae": "minimax_h3_image_vae_fp16.safetensors",
+    "device_unet": "cuda:0",
+    "device_clip": "cuda:1",
+
+    "negative": "cartoon, anime, cgi, 3d render, plastic skin, airbrushed, over-smoothed, beautified, different faces, inconsistent identity, deformed hands, extra fingers, missing fingers, text, labels, watermark, logo"
+  },
+
+  "assets": [
+    {
+      "key": "C01",
+      "kind": "char",
+      "file": "C01-主角-H3.png",
+      "prompt": "Create a character reference sheet of a Chinese man in his early forties, slightly heavy build, square face, very short hair with a small ponytail at the back, black rectangular glasses, wearing a plain grey crew-neck T-shirt and dark trousers. Left: full body front view standing straight. Center: full body side view. Right: three head views — front face, three-quarter face, back of head. The same wardrobe in every view. Plain light grey seamless studio background, photorealistic cinematic photography, natural skin texture with visible pores, soft even studio lighting from above. no text, no labels, no watermark."
+    },
+    {
+      "key": "S01",
+      "kind": "scene",
+      "file": "S01-琴行-H3.png",
+      "w": 2048,
+      "h": 1152,
+      "prompt": "Empty scene plate, no people. A small guitar teaching room in a Chinese southern city, 2020s. Pale mint-green walls, one hand-drawn children's poster taped to the wall, an old wooden stool, a black metal music stand with open sheet music, a tall window with soft late-afternoon light falling across bare floor tiles. Photorealistic cinematic still, natural film grain, lived-in and slightly worn, not staged. no people, no text, no watermark."
+    }
+  ]
+}

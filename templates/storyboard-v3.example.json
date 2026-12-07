@@ -1,0 +1,40 @@
+{
+  "project": "EP01-P1-test",
+  "scene": "琴行教室",
+  "fps": 24,
+  "style": "The target video uses a realistic Chinese drama style with soft late-afternoon daylight coming from a tall window on the left wall, natural skin texture and low-contrast shadows.",
+  "subjects": [
+    {
+      "tag": 1, "type": "Subject", "name": "Lin Zeye", "sid": "S1", "pics": [1],
+      "desc": "a man in his early forties with short black hair, a thin dark grey jacket over a plain shirt, sitting upright with his shoulders relaxed.",
+      "retention": "his face shape, short black hair and the dark grey jacket are retained."
+    },
+    {
+      "tag": 2, "type": "Subject", "name": "Wang Rong", "sid": "S2", "pics": [2],
+      "desc": "a woman in her late thirties with shoulder-length black hair and a light knit cardigan, standing with her weight on one leg.",
+      "retention": "her face shape, shoulder-length hair and the light cardigan are retained."
+    },
+    {
+      "tag": 3, "type": "Subject", "name": "the guitar classroom", "pics": [3],
+      "desc": "a warm practice room with a wooden guitar rack holding three acoustic guitars, a black music stand, a row of wooden stools and a tall window.",
+      "retention": "the wooden guitar rack, the black music stand, the stools and the tall window are retained."
+    }
+  ],
+  "summary": "[reference generation] The target video shows <Subject 1> teaching guitar inside <Subject 3> while <Subject 2> stands at the doorway and speaks to him. Two people and one room only.",
+  "soundscape": "A low room hum from an old ceiling fan, the faint tick of a wall clock, the soft creak of a wooden stool and the dull scrape of a guitar case lid opening continue through the scene.",
+  "music": "N/A",
+  "shots": [
+    {
+      "id": 1,
+      "seconds": 7.292,
+      "appears": [1, 2, 3],
+      "desc": "<Subject 1> (S1) sits on a wooden stool with an acoustic guitar resting on his right thigh, his left hand on the neck just below the third fret and his right thumb lifted a finger's width above the strings. <Subject 3> fills the background: the guitar rack behind him with three guitars hanging in a row, the black music stand to his right at arm distance, and the tall window throwing a long bright patch across the floor tiles. <Subject 2> (S2) stands in the open doorway at the far side of the room, her body turned toward him, one hand resting on the door frame, a canvas bag hanging from her other shoulder. <Subject 1> (S1) lifts his chin toward the doorway without turning his shoulders and says in a low even voice, <d>[Chinese] 弦松了，等一下。</d> He closes his lips, drops his gaze back to the neck of the guitar, and sets his right thumb down on the low string while his left hand turns the tuning peg a quarter rotation."
+    },
+    {
+      "id": 2,
+      "seconds": 7.292,
+      "appears": [1, 2, 3],
+      "desc": "<Subject 2> (S2) steps one pace inside <Subject 3> and stops beside the music stand, her left hand still holding the strap of a canvas bag on her shoulder. <Subject 1> (S1) stays seated on the same wooden stool with the guitar on his right thigh, his head turned toward her, both hands off the strings. <Subject 2> (S2) tilts her head slightly and says in a flat tired voice, <d>[Chinese] 楼下那个学生来了没有？</d> She closes her lips and shifts her weight to her other leg while the ceiling fan turns above her."
+    }
+  ]
+}

@@ -1,0 +1,76 @@
+{
+  "_note": "作品配置模板。复制一份改名，按注释改值。除 _note 外全部字段会被 run_ep.py 读取。",
+  "engine": "B",
+
+  "episode": "EP01",
+  "scene": "P1 场景名",
+
+  "project_root": "",
+  "_project_root_说明": "作品根目录。留空则用 --project 参数，再退到环境变量 WINLY_PROJECT，最后退到脚本上一级。",
+
+  "refs_dir": "资产卡\\_refs",
+  "_refs_dir_说明": "参考图目录，相对作品根。里面放喂给 H3 的裁切版图片。",
+
+  "storyboard_dir": "剧本",
+  "ledger_dir": "_台账\\runs",
+  "comfyui_root": "",
+  "_comfyui_root_说明": "留空则用环境变量 WINLY_COMFYUI，再退到脚本里的默认路径。",
+
+  "storyboard": "剧本\\EP01-P1-场景-v3.json",
+  "_storyboard_说明": "分镜 v3 文件，相对作品根。",
+
+  "workflow": {
+    "path": "D:\\comfyui_V10.3_整合版（绘世）\\ComfyUI\\user\\default\\workflows\\H3-Continuum-导演台接管版.json",
+    "md5": "3e03410b794eebe3baedec82e5ab65d6",
+    "accepted_at": "2026-12-07 基线",
+    "node_contract": [135, 136, 142, 402, 403],
+    "class_types": [
+      "H3SeamlessChainSampler",
+      "HyperFlowLoader",
+      "HyperFlowSigmas",
+      "CLIPLoaderMultiGPU",
+      "VAELoader"
+    ]
+  },
+  "_workflow_说明": "md5 是锁一。node_contract 是 B 引擎依赖的节点（A 引擎会另外强制检查 312 的 31 位）。",
+
+  "nodes": {"sampler": "10"},
+  "_nodes_说明": "B 引擎在 API 里给采样器节点的自定义 id，随便定，不冲突即可。",
+
+  "aspect": "16:9",
+  "mp": 0.3,
+  "width": 736,
+  "height": 416,
+  "_画幅_说明": "Draft 固定 736×416 / 0.3MP。要升画质先跑 Draft 验完再改。",
+
+  "guide_frames": "22",
+  "steps": 4,
+  "cfg": 1.0,
+  "sampler_name": "er_sde",
+  "scheduler": "simple",
+
+  "bridge_gate": "标注",
+  "resample": "自动",
+  "resample_threshold": 0.06,
+  "resample_limit": 1,
+  "loudness_align": 1.0,
+  "_B引擎_说明": "guide_frames 只能取 关闭/5/22/39/56；bridge_gate 取 关闭/标注/自动回退。",
+
+  "project_dir": "ep01_draft",
+  "run_name": "ep01_p1_draft",
+  "prefix": "video/EP01-P1",
+  "seed": null,
+
+  "refs": [
+    {"slot": 1, "file": "人物卡-甲.png", "as": "p1_c01.png", "label": "c01"},
+    {"slot": 2, "file": "场景卡-甲.png", "as": "p1_s01.png", "label": "s01"}
+  ],
+  "_refs_说明": "slot 决定槽位顺序，也决定 <Picture k> 编号；file 是 refs_dir 下的文件名；as 是复制到 ComfyUI input 后的新文件名（必须每次换名，否则会读缓存旧图）；label 是段内引用标签。",
+
+  "gate": {
+    "note": "质检红线，h3qc 判不过时人工过目再决定是否重跑",
+    "lufs": -14,
+    "tp_max": -1.0,
+    "seam_sharp_ratio_min": 0.65
+  }
+}
