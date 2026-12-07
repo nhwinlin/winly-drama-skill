@@ -516,6 +516,9 @@ def check_props(doc, shots):
                     for c in (s.get("cuts") or []):
                         if (c.get("desc") or "") == body:
                             own_size = (c.get("size") or "").lower()
+                else:
+                    # V2.5.0：主镜的景别现在写在段级 size 上，不接进来就会永远报 P-03
+                    own_size = (s.get("size") or "").strip().lower()
                 if own_size not in ("insert", "close"):
                     add(WARN, "P-03", "段%s %s" % (sid, where),
                         "细节句（%s）没配 insert/close 景别，模型会自己推成极近特写，整件道具被裁出框"

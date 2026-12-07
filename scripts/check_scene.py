@@ -125,7 +125,9 @@ def check_slots(cfg_path, root, doc, assets, errs, warns):
         return
 
     used = set()
-    for s in doc.get("subjects") or []:
+    # V2.5.0：props 也是挂参考图的主体（V2.4.3 升格时漏了这里，
+    # 道具占了第 4 槽、配置只有 3 条，L4 照样报绿，到 prep_refs 才炸）
+    for s in list(doc.get("subjects") or []) + list(doc.get("props") or []):
         for p in (s.get("pics") or []):
             used.add(p)
 

@@ -1,7 +1,7 @@
 ---
 name: winly-drama
 description: |
-  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.5.0。本地 MiniMax H3 出片。
+  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.5.1。本地 MiniMax H3 出片。
   丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图（场景四查 + 道具卡）→ 拆分镜（直出 v3 JSON）→
   前端机检 → 提交 ComfyUI 出片 → 后端抽帧质检。
   用于：Winly Drama / 出片 / 跑片 / 一条龙 / 丢小说进去 / 拆分镜 / 写剧本 / 改编成片 /
@@ -13,7 +13,7 @@ description: |
   景别变化 / 段内推近 / 画框裁到哪 / 切镜裸代词 / 光照冲突 / 画面里出现招牌文字 /
   资产图 / 人物卡 / 场景卡 / 道具卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.5.0
+version: 2.5.1
 agent_created: true
 ---
 
@@ -837,6 +837,7 @@ git -C $S push
 
 | 版本 | 改了什么 |
 |---|---|
+| 2.5.1 | 补两处「新规则自己没接上」：① check_scene.py 的 L4 槽位校验只扫 subjects、不扫 props——道具占了第 4 槽而配置只有 3 条，L4 照样报绿，要等 un_ep.prep_refs 才炸（V2.4.3 道具升格时漏的）；② alidate_storyboard.py 的 P-03 主镜永远取不到景别——它只从 cuts[].size 取，段级 size 不接进来，主镜一有细节词就无限报 P-03 |
 | 2.5.0 | 评估 GitHub `OpenMontageInc/OpenMontage`（86k★，AGPL-3.0，**只借方法论不 vendor**）后融 A 档三件，全部落在提示词层与校验层：① **变化向量**——v3 稿新增段级 `shots[].size`（六档同 cut），`mk_prompt.build_framing_change()` 把「首镜 → 末镜」链路编译成一句变化句插入提示词（`The frame starts on a full shot … and tightens to a tight insert shot …the camera pushes in with small amplitude at slow speed, and whatever is being handled stays whole inside the frame while it happens.`），跳一档/反向/先收后回各有写法；出处是 OpenMontage 5-aspect 骨架 Spatial 槽的 `how those CHANGE across the beat`，治 13 秒琴身被裁。② **每镜重挂锚**——`P-06` 拦「切镜第一句以人称代词开头、同句没有 `<Subject n>`」，出处 Seedance 指南「模型把每个 Shot 当冷启动，代词接不住」，与 `P-04` 分工（肢体句归 P-04，不重复报），治 47 秒凭空长手。③ **视觉三条**——`P-07`（切镜有 size 段级没写，变化链路算不出）、`B-05`（v3 稿段内镜头数超 `max(2,秒/4)`，原来只有老格式的 `B-01` 管）、`W-15`（同镜光照冲突，模型只取一个）、`W-16`（正文要求画面出现可读文字，横版模型烧成糊块）。`W-17`（单句 and 链）实测误报太多，明确不启用。实测：正例 0 违规 4 提示、官方八项全绿；三负例分别命中 `P-06` / `W-15` / `W-16`；旧稿 v4 仍 14 条红（P-01 9 / P-04 1 / P-05 4），行为无回归 |
 | 2.4.3 | 补两处「技术检满分、画面全错」：① **道具升格为主体**——v3 稿新增 `props`（tag/name/sid/pics/desc/hold/retention），`mk_prompt` 把 `hold` 编译成逐段下发的道具锚（"stays fully inside the frame from the first frame to the last… shown at its full size"），`build_retention` 对 Prop 换默认保留句；新增 `P-01`（用了道具没立卡 / 立了卡本段 `appears` 没带）、`P-02`（出场但没写谁持怎么持在哪）、`P-03`（极近细节句没配 insert/close）② **切镜景别进 schema**——`cuts[].size`（wide/full/medium/mcu/close/insert）编译成「术语 + 裁切线」，`cuts[].angle`（eye/low/high/ots/window/behind），新增 `P-05`（涉及道具或细节的 cut 没写 size）、`W-12`（没写 angle）③ **肢体归属**——`P-04` 按「片段」（句 + `</d>` 台词尾切开）查：肢体特写片段里没有 `<Subject n>` 就报，`W-13` 兜常驻特征（callus/knuckle/forearm）；`summary` 自动补 `cast_guard`（每条手臂都接在肩上）④ 新增 **`qc_semantic.py`** 语义核对表（每段首/中/尾 3 帧 + 三问清单），`run_ep` 成片后自动调用，且明说「这张表不看，不许说成片过了」 |
 | 2.4.2 | 修两处「报成功但画面没变 / 参考图再好也白搭」：① `run_ep.py` 加**存档目录独占**（默认 `<project_dir>_<YYYYmmdd-HHMMSS>`，`--resume` 才复用老目录）+ **分段新产校验**（`seg_*.mp4` 有任一段 mtime 早于提交时刻、或段数不足，打「这次没有真正重渲」并退出码 4）——起因是 SequenceForge 复用同目录旧分段缓存（`seg_*.pt` / `finals\seg_*.mp4`）、只重拼 final 就回 success，整片"重跑"4 分 56 秒，分段全是上一轮的；② `mk_prompt.py` 新增 `build_room_anchor()`，把顶层 `blocking` 五方位编译成正向房间锚句、接在 `style` 后逐段下发——起因是 `blocking` 原来只喂校验器，提示词里房间只有一句模糊描述，模型按"临街琴行门面"先验自搭卷帘门＋红招牌，参考图顶不住 |
@@ -901,4 +902,5 @@ git -C $S push
 2. 改写成 H3 口径（换字段、换单位、换阈值）；
 3. 落进脚本（`validate_storyboard.py` / `check_scene.py`），并跑正例 + 负例各一次；
 4. 记进 17.1 表格的状态列 + 第十六节版本记录。
+
 
