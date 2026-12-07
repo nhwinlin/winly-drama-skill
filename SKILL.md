@@ -1,7 +1,7 @@
 ---
 name: winly-drama
 description: |
-  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.5.4。本地 MiniMax H3 出片。
+  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.5.5。本地 MiniMax H3 出片。
   丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图（场景四查 + 道具卡）→ 拆分镜（直出 v3 JSON）→
   前端机检 → 提交 ComfyUI 出片 → 后端抽帧质检。
   用于：Winly Drama / 出片 / 跑片 / 一条龙 / 丢小说进去 / 拆分镜 / 写剧本 / 改编成片 /
@@ -15,7 +15,7 @@ description: |
   景别变化 / 段内推近 / 画框裁到哪 / 切镜裸代词 / 光照冲突 / 画面里出现招牌文字 /
   资产图 / 人物卡 / 场景卡 / 道具卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.5.4
+version: 2.5.5
 agent_created: true
 ---
 
@@ -387,6 +387,7 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 | `P-04` | 肢体特写（`back of his hand` / `hand hangs` / `fingers fill`）所在片段没有 `<Subject n>` | 违规 |
 | `P-05` | 涉及道具或细节的 cut 没写 `size` | 违规 |
 | `W-12` | 写了 `size` 没写 `angle` | 提示 |
+| `F-13` | 正文（主镜 + 切镜）低于 `200 × 秒数 / 10` 词——模板词数不算；过短模型会自己补空（转脸、添手、加人） | 提示 |
 
 V2.5.0 另加 `P-06` / `P-07` / `B-05` / `W-15` / `W-16`，见下面「变化向量」与「视觉三条」两节。
 
@@ -416,6 +417,14 @@ V2.5.0 另加 `P-06` / `P-07` / `B-05` / `W-15` / `W-16`，见下面「变化向
 跳一档写成 `the frame closes in slightly`；反过来是 `opens out … the camera pulls back`；先收后回写成 `moves in to … and comes back to … by the end`。**没写段级 `size` 就生成不出来**，这是 `P-07` 要催的东西。
 
 **每镜重挂锚**：一个 `cuts[]` 的 `desc` 不许用人称代词开头（`His` / `Her` / `He` / `They`）。写 `<Subject 2> (S2) keeps his right hand hanging over the strings…`，不要写 `His hand hangs there…`。`P-06` 直接拦。
+
+### 正文密度 `F-13`（V2.5.5 · F-12 的量纲错位）
+
+`F-12` 量的是 `mk_prompt` 拼好的 `detailed_description`，而模板本身就自带房间锚、道具锚、变化句、肢体归属句，加起来一百多词；v3 稿又没有 `text` 字段，`F-12` 那条分支压根跑不到。结果是正文再薄也不会报警——v10 段 3 正文只有 **48 词**照样全绿，成片里模型就把学生的脸转正、把衬衫上的手印自己编掉。
+
+`F-13` 只量正文（`desc` + 全部 `cuts[].desc`），阈值同官方密度：`200 × 秒数 / 10`（7.292 秒 = 145 词）。低于下限报提示，文案直指后果：**过短模型会自己补空——转脸、添手、加人**。
+
+补法不是加句子数（会撞 `W_BEAT_DENSE`），是往既有句子里加**可见细节**：光从哪来、谁在哪、手在哪、身上有什么、镜头与主体相对什么。
 
 ### 视觉三条：光照冲突 / 画面内文字 / 切镜过量（V2.5.0 · 出处 Seedance「What to avoid」）
 
@@ -893,6 +902,7 @@ git -C $S push
 
 | 版本 | 改了什么 |
 |---|---|
+| 2.5.5 | 补 `F-13` 正文密度，修 `F-12` 的量纲错位。`F-12` 量的是拼好的 `detailed_description`，模板自带房间锚/道具锚/变化句/肢体归属句一百多词，而 v3 稿没有 `text` 字段、那条分支跑不到——于是正文再薄也全绿。实测 v10 段 3 正文只有 48 词（合计 144 词）、段 4 合计 138 词，都过了门，成片里模型就把学生脸转正、自己编掉衬衫手印。`F-13` 只量 `desc` + 全部 `cuts[].desc`，阈值 `200×秒数/10`（7.292 秒 = 145 词），低于下限报提示并直接写明后果。回归：v10 命中段 3（144）/段 4（138）两条，v11（段 3 补到 268、段 4 补到 240）0 条 |
 | 2.5.4 | 修 `check_script.py` 的 `S-06` 数漏：头版只扫主镜 `desc`，漏掉 `cuts[].desc`，台词全写在切镜上的段落会被数成 0 句（v8 段 4 的「怎么了？／弦松了。」全在 cut 上，被错报成「剧本 2 句、分镜 0 句」，据此还错判过一版「分镜只有 6 句台词」）。现改成主镜 + 全部切镜一起扫，`dialogue[]` 优先。修完 v5 剧本的 `S-06` 从 4 条降到 3 条（段 6/7/8 的分配差异），v6 剧本 0 条 |
 | 2.5.3 | 把人工返工固化成两道自动门。① **分镜人物层**：`validate_storyboard.py` 新增 `check_ensemble`——`P-08`（本段声明 ≥2 人在场而半数以上镜是 close/insert，特写装不下第二个人，模型会把学生删掉）、`P-09`（衣物/身体印记句既无 `<Subject n>` 也无所有格，裸句按「最近的浅色衣服」挂，v4 手印就是这么贴到老师胸口的）、`W-18`（只有 his/her 没挂 `<Subject n>`）；场景挂在 subjects 里的（v4 tag 3 = the guitar classroom）按场景词表与 props 剔除，不占人数。② **剧本层新脚本** `check_script.py`——`S-01` 画面左右/方位词、`S-02` 正文台词与台词总表段号对不上、`S-03` 标题标称句数≠实际行数、`S-04` 单句超 7 字、`S-05` 段数与分镜不一致、`S-06` 逐段比台词数+逐句比文字（同时认 `dialogue[]` 与 v3 稿的 `<d>[Chinese] …</d>`，语言标签先剥掉）。③ `check_all.py` 加第 0 道剧本层（要 `--script`），编号改为 0/5…4/5，第七节「五道门」升「六道门」。实测：坏稿 v4 命中 `P-08` 4 条 + `P-09` 1 条（段2/3/6/7 特写装不下两人、段3 手印裸句），好稿 v8 仍 0 违规（多 1 条 `W-18` 提示）；剧本 v5 报 12 违规（S-01 6 / S-02 4 / S-03 2）+ 3 条 S-06 |
 | 2.5.2 | 修「单卡实例一张都出不来」：`gen_asset.py` 的 `DEFAULTS` 与导演台工作流节点 142 都把 clip 写死 `cuda:1`（双卡分摊），只起 GPU0 一个实例时提交直接 `HTTP 400 value_not_in_list：device 'cuda:1' not in ['cpu','cuda:0']`，图和片全卡在提交阶段。新增 `gen_asset.resolve_devices(d)` 与 `run_ep.fix_devices(prompt)`，提交前查 `/object_info/CLIPLoaderMultiGPU` 的可选设备（在 `input.optional.device`，不是 `required`），不在列表就回退第一个 `cuda:*` 并打印回退提示；工作流文件受指纹锁保护，只在内存 prompt 上改。双卡双实例时不触发 |

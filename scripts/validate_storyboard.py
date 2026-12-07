@@ -836,6 +836,32 @@ def check_ref_length(shots, doc, fps=24):
                 "删修饰句，只留动作链")
 
 
+def check_body_length(doc, shots):
+    """F-13：只量正文（desc + cuts[].desc）。
+
+    F-12 量的是拼好的 detailed_description，模板自带房间锚、道具锚、变化句、
+    肢体归属句，加起来一两百词——正文再薄也顶得住阈值。而 v3 稿根本没有
+    text 字段，F-12 连跑都跑不起来。结果就是 v10 段 3 正文只有 48 词照样全绿，
+    成片里模型自己把学生的脸转正、自己给衬衫添了只手。所以这里单独量正文。
+    """
+    for s in shots:
+        if "desc" not in s:
+            continue
+        sid = s.get("id")
+        parts = [s.get("desc") or ""] + [c.get("desc") or "" for c in (s.get("cuts") or [])]
+        body = re.sub(r"<[^>]+>", " ", " ".join(parts))
+        en = len(re.findall(r"[A-Za-z']+", body))
+        cjk = len(re.findall(r"[\u4e00-\u9fff]", body))
+        words = en + int(cjk * 0.6)
+        sec = float(s.get("seconds") or 5)
+        lo = int(200 * sec / 10.0)
+        if words < lo:
+            add(WARN, "F-13", "段%s" % sid,
+                "正文（主镜+切镜）约 %d 词，低于 %.2fs 段下限 %d 词——模板词数不算，过短模型会自己补空：转脸、添手、加人"
+                % (words, sec, lo),
+                "补可见细节：光从哪来、谁在哪、手在哪、身上有什么、镜头与主体相对什么")
+
+
 # ---- F-02 时间戳与切镜词 ----
 TS_OK = re.compile(r"\bAt\s+\d{1,2}:\d{2}\.\d{3}\b")
 TS_BAD = [
@@ -1155,6 +1181,7 @@ def main():
         check_props(doc, shots)
         check_v3_visual(doc, shots)
         check_ensemble(doc, shots)
+        check_body_length(doc, shots)
 
     # 分镜 v3（结构化：subjects + shots[].desc）—— 官方 8 项在脚本内代跑，不再甩锅
     is_v3 = bool(doc.get("subjects")) and any("desc" in s for s in shots)
