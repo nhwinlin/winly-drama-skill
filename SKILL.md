@@ -1,14 +1,15 @@
 ---
 name: winly-drama
 description: |
-  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.0.0。本地 MiniMax H3 出片。
-  丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图 → 拆分镜（直出 v3 JSON）→
+  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.2.0。本地 MiniMax H3 出片。
+  丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图（场景四查）→ 拆分镜（直出 v3 JSON）→
   前端机检 → 提交 ComfyUI 出片 → 后端抽帧质检。
   用于：Winly Drama / 出片 / 跑片 / 一条龙 / 丢小说进去 / 拆分镜 / 写剧本 / 改编成片 /
-  低精度样片 / 分镜校验 / 角色漂 / 人物漂 / 对白被吞 / 一个镜头里多出一个人 /
+  低精度样片 / 分镜校验 / 场景校验 / 场景不对 / 内景出成街景 / 琴房里出现卷闸 / 招牌乱码 /
+  角色漂 / 人物漂 / 对白被吞 / 一个镜头里多出一个人 /
   资产图 / 人物卡 / 场景卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.1.4
+version: 2.2.0
 agent_created: true
 ---
 
@@ -33,7 +34,7 @@ P0 立项锁  →  P1 剧本  →  P2 资产  →  P3 分镜  →  P4 前端校�
 |---|---|---|---|
 | **P0** 立项锁 | 用户的需求 | 锁台账（素材来源/画幅/段缝/画风） | 四项未锁 = 不开始 |
 | **P1** 剧本 | 小说原文 / 已有剧本 | 分集分场剧本 md | 台词体检不过 = 不进 P3 |
-| **P2** 资产 | 剧本里的人物场景 | `资产卡\_refs\` 下的图 | 主角卡缺失 = 不进 P5 |
+| **P2** 资产 | 剧本里的人物场景 | `资产卡\_refs\` 下的图 | **场景四查不过 = 不进 P3**；主角卡缺失 = 不进 P5 |
 | **P3** 分镜 | 剧本 + 资产卡 | `storyboard-v3.json` | 帧数不在网格 = 不改 |
 | **P4** 前端校验 | v3 JSON + 配置 | 校验报告（`E_*` 清零） | 有 E 级 = 不提交 |
 | **P5** 出片 | 配置 + 图 | `成片\*.mp4` | 三道锁不过 = 不跑 |
@@ -157,10 +158,57 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
   "defaults": { "w": 2048, "h": 2048, "steps": 6, "cfg": 1.0, "seed": 44 },
   "assets": [
     {"key": "C01", "kind": "char",  "file": "C01-主角-H3.png", "prompt": "Create a character reference sheet of ..."},
-    {"key": "S01", "kind": "scene", "file": "S01-琴行-H3.png", "w": 2048, "h": 1152, "prompt": "Empty scene plate, no people. ..."}
+    {"key": "S01", "kind": "scene", "file": "S01-琴行-H3.png", "w": 2048, "h": 1152,
+     "place": "a small guitar teaching room inside a neighbourhood music school, interior only",
+     "view": "interior",
+     "must_have": ["wooden stool", "music stand", "tall window", "children's poster"],
+     "must_not_have": ["roller shutter", "shop sign", "lettering", "street", "corridor"],
+     "prompt": "Empty scene plate, no people. Interior of a small guitar teaching room ..."}
   ]
 }
 ```
+
+### 场景卡四查（V2.2.0 新增 · 不许跳）
+
+**为什么加这道门**：分镜 `desc` 可以写得再内景，参考图是街景，模型就服从参考图。资产层错了，后面所有门都拦不住。实测反例见第十一节"琴房里的卷闸"。
+
+`kind=scene` 必须写全四件。少任何一件，`check_scene.py` 直接报 E：
+
+| 查什么 | 字段 | 不写的后果 |
+|---|---|---|
+| 这是个什么地方 | `place` | 说不清空间性质，只能靠提示词自由发挥 |
+| 从哪看 | `view`（interior / exterior / aerial） | 内外景错位，最容易出街景 |
+| 必须有 | `must_have` | 场景变成背景板，道具全靠模型想象 |
+| **必须没有** | `must_not_have` | **没有这一项就等于不设防**——这是卷闸那次的直接成因 |
+
+`must_not_have` 是这个空间的免疫清单，按"上一场有什么、街景店面有什么"往下排：`roller shutter` / `shutter` / `shop sign` / `signboard` / `lettering` / `street` / `corridor` / `glass shopfront door` / `parked car` / `retail shelf` / `cashier counter`……
+
+**这些词一旦出现在正向提示词里，写得再小心也算点菜。** 想删就删，不要写 `no shutter` ——见下面"否定句为什么没用"。
+
+三道检查（脚本自动跑）：
+
+| 层 | 查什么 | 级别 |
+|---|---|---|
+| **L1 清单完整性** | 四件缺任一 | E |
+| **L2 提示词自洽** | 正向含 `must_not_have` 的词 / 正向含招牌文字类词 / `must_have` 写进不到一半 / 没写空镜声明 | E / E / W / W |
+| **L3 分镜串景** | 给 `--json` 时，所有场景的禁物并集扫 storyboard 每段 `desc` 与 `cuts` | E |
+
+```powershell
+& $PY "$S\scripts\check_scene.py" --project $P                              # 只查清单 + 提示词
+& $PY "$S\scripts\check_scene.py" --project $P --json "$JSON"               # 连分镜一起查
+```
+
+`gen_asset.py` 提交前也会先跑这套，不过就一张都不提交。
+
+### 否定句为什么没用（V2.2.0 新增）
+
+`gen_asset.py` 拼的图里，负向分支接的是 `ConditioningZeroOut`——**H3 生图根本没有负向提示词**。所以：
+
+- 写 `no text, no watermark` 排除不掉文字，白占字数；
+- 写 `no people` 只在**空镜声明**这一处有用（它是给模型的场景类型信号），其余地方按 H3 的裸否定禁令，越禁越容易反向生成；
+- 要排除什么，唯一有效的办法是**把禁物从描述里删掉，然后用正面句把该有的写满**——`the walls are plain and unmarked`、`only the one poster hangs on the walls` 这种。
+
+`check_scene.py` 的 `TEXT_WORDS` 检查对 `no lettering` 这种否定式放行，对 `must_not_have` 的词**不放行**（连 `no shutter` 也报），就是为了逼你改成正向写法。
 
 ### 三种卡
 
@@ -168,7 +216,7 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 |---|---|---|
 | 角色全身卡 | 2048² | 左全身正面 / 中侧身 / 右三个头视图（正、四分之三、后脑），每张视图服装一致，纯浅灰背景 |
 | 不露脸角色卡 | 2048² | 三格：背影肩线 / 双手特写 / 鞋子，任何一格都不出现正脸 |
-| 场景空镜 | 2048×1152 | 开头 `Empty scene plate, no people`，结尾 `no people, no text, no watermark` |
+| 场景空镜 | 2048×1152 | 开头 `Empty scene plate, no people`，**四查字段写全**，收尾用正面句写干净（`the walls are plain and unmarked`），不写 `no text, no watermark` |
 
 废片直接删，不用问。
 
@@ -248,6 +296,12 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 
 控人数不靠喊数量。靠两件事：**只描述在场主体的动作**，以及**不给不在场的人挂参考图**。
 
+### 分镜里也别写场景禁物（V2.2.0 新增）
+
+`desc` 和 `cuts[].desc` 里出现的物件，必须是该场景 `must_have` 里的；场景 `must_not_have` 里的词一个都不许写。理由不是怕模型照字面画，而是**写了就等于在提示词里又点了一次菜**——参考图已经错了，文字再提一遍只会加固错误。
+
+`check_scene.py --json` 会自动扫全部段的 `desc` 与 `cuts`，命中即 E。
+
 ### 写完渲染人读稿
 
 ```powershell
@@ -260,15 +314,16 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 
 ## 七、P4 前端校验（第一道检验）
 
-三道一起跑，全过才允许提交。
+四道一起跑，全过才允许提交。
 
 | 命令 | 查什么 | 通过标准 |
 |---|---|---|
 | `validate_storyboard.py <json>` | 帧数网格、单段上限、槽号、主体一致性、禁令词 | 0 违规 |
 | `mk_prompt.py <json>` | 组装六段式 + 官方格式校验 | `E_*` 清零 |
+| `check_scene.py --project <P> --json <json>` | 场景四查三层 + 分镜串景 | L1/L2/L3 无 E |
 | `run_ep.py --config <cfg> --project <P> --dry-run` | 三道锁 + 组装 + 双校验，**不提交** | 三道锁全过 |
 
-**这一层查的是"稿子对不对"**：帧数、结构、槽号、字数、语法。查不出画面好不好看。
+**这一层查的是"稿子对不对"**：帧数、结构、槽号、字数、语法、**这个场景是不是这场戏那个地方**。查不出画面好不好看。
 
 ---
 
@@ -383,6 +438,9 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 | 报 `W_BEAT_DENSE`，想拆段解决 | 以为"拆镜"等于"拆段" | 拆段必撞 `H-02` 下限（≥124 帧 / 5.167 秒），7.292 秒拆两段物理上不可能；改用段内 `cuts` |
 | 报 `W_NEG_CN` 但正文找不到否定词 | 台词里有"怪不得 / 恨不得 / 巴不得 / 舍不得"，`不得` 命中官方正则 | 已知误报，可放行；要清零就把台词换成同义说法 |
 | 提交后段内看不到切点 | 在 `desc` 里手写了 `[Shot 1]`，或把切点写成段落级 | `desc` 只写第 1 镜正文，切点全部放进 `cuts[]` |
+| **琴房里出现卷闸和红招牌** | **场景卡自己就是街景**——提示词原文写着 `half-lowered corrugated metal roller shutter`、`the shop's faded metal sign`。分镜 `desc` 写得再内景，参考图是街景，模型就服从参考图 | 资产层改，不是改 prompt：给场景卡补 `place/view/must_have/must_not_have`，`check_scene.py` 过一遍，再走 `gen_asset.py` 重出。分镜 `desc` 里也别写禁物 |
+| 场景卡用错模型（招牌中文镜像乱码） | 该卡走的是 `CheckpointLoaderSimpleMultiGPU` + SDXL 写实模型 + `STAssetSheet`，不是 H3 | 场景卡一律 `gen_asset.py` 出，别混别的管线 |
+| 提示词写满了 `no text / no watermark` 还是出乱码 | H3 生图负向分支被 `ConditioningZeroOut` 清零，等于没有负向提示词 | 删掉否定句，用正面句写干净；禁物交给 `must_not_have` 拦 |
 
 ---
 
@@ -398,6 +456,10 @@ $PY = 'D:\comfyui_V10.3_整合版（绘世）\python\python.exe'
 # 资产
 & $PY "$S\scripts\gen_asset.py" --project $P --dry-run
 & $PY "$S\scripts\gen_asset.py" --project $P
+
+# 场景四查（清单 / 提示词 / 分镜串景）
+& $PY "$S\scripts\check_scene.py" --project $P
+& $PY "$S\scripts\check_scene.py" --project $P --json "$P\剧本\EP01-P1-琴行-v4.json"
 
 # 分镜 → 人读稿
 & $PY "$S\scripts\render_md.py" "$P\剧本\EP01-P1-琴行-v3.json"
@@ -524,3 +586,18 @@ git -C $S push
 **规矩三：推完核对远端。** commit 成功 ≠ 推上去了；`raw.githubusercontent.com` 有 CDN 缓存，要用 API 核。
 
 **别推的东西**：`__pycache__`、`*.pyc`、任何作品产出（成片、资产卡、台账）都不属于这个仓库，已在 `.gitignore` 里挡住。
+
+---
+
+## 十六、版本记录
+
+| 版本 | 改了什么 |
+|---|---|
+| 2.2.0 | 加「场景卡四查」：`assets.json` 的场景必须写 `place/view/must_have/must_not_have`；新增 `check_scene.py` 三层校验（清单完整性 / 提示词自洽 / 分镜串景）；`gen_asset.py` 提交前先跑自检，不过就一张都不提交；写明"H3 无负向提示词，否定句没用"；P4 从三道门升为四道门 |
+| 2.1.4 | 修 B 引擎输出链：补 `CreateVideo`→`SaveVideo`，成片改从 `finals\final_*.mp4` 取 |
+| 2.1.2 | `render_md.py` 支持展开 `cuts`，逐镜列切点与句数 |
+| 2.1.1 | 段内切镜：`cuts` 字段 + 单段上下限写死 + 三条教训 |
+| 2.1.0 | 分叉必弹（第十四节交互规范） |
+| 2.0.0 | 反向合并 `short-drama-director`，七阶段重写，v3 JSON 为唯一真相 |
+| 1.2.1 | 恢复 README |
+| 1.2.0 | 初版成型 |

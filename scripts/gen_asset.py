@@ -130,6 +130,40 @@ def wait(pid, limit=900):
     return "TIMEOUT", []
 
 
+def scene_preflight(assets):
+    """场景卡提交前自检：清单缺项、或正向提示词写了禁物，直接拦下不提交。
+
+    出图一张要 20 秒，写完提示词就先拦，别等图出来才发现画错了地方。
+    """
+    try:
+        import check_scene as CS
+    except Exception as e:
+        print("  ! 载入 check_scene 失败（%s），跳过场景自检" % e)
+        return True
+    bad = []
+    for x in assets:
+        if (x.get("kind") or "") != "scene":
+            continue
+        key = x.get("key") or "?"
+        miss = [k for k in ("place", "view", "must_have", "must_not_have") if not x.get(k)]
+        if miss:
+            bad.append("%s 清单缺字段 %s（没有 must_not_have 等于不设防）" % (key, miss))
+            continue
+        hit = CS.hits(x.get("prompt") or "", x.get("must_not_have") or [])
+        if hit:
+            bad.append("%s 正向提示词写了禁物 %s（写了就等于点菜）" % (key, hit))
+            print("      正解：把这些东西从描述里删掉，用正面句子写清这个空间里有什么")
+        txt = CS.hits(x.get("prompt") or "", CS.TEXT_WORDS, allow_negated=True)
+        if txt:
+            bad.append("%s 正向提示词带文字元素 %s（AI 写中文必镜像或乱码）" % (key, txt))
+    if bad:
+        print("\n== 场景自检 ==")
+        for b in bad:
+            print("  × %s" % b)
+        return False
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--project", required=True, help="作品根目录")
@@ -164,6 +198,11 @@ def main():
 
     if not check_env(d):
         print("\n× 环境不齐，先解决上面标 [] 的项")
+        sys.exit(1)
+
+    if not scene_preflight(assets):
+        print("\n× 场景卡没过自检，一张都没提交（省下的时间够你改提示词）")
+        print("  逐条核对用：python check_scene.py --project <作品根>")
         sys.exit(1)
 
     if a.dry_run:

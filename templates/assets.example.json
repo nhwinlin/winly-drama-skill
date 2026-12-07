@@ -21,6 +21,7 @@
     "device_unet": "cuda:0",
     "device_clip": "cuda:1",
 
+    "negative_说明": "H3 生图里负向分支被 ConditioningZeroOut 清零，等于没有负向提示词。这个字段留着只是兼容旧清单，不要指望它排除东西。要排除什么，去写 must_not_have 由 check_scene.py 把关。",
     "negative": "cartoon, anime, cgi, 3d render, plastic skin, airbrushed, over-smoothed, beautified, different faces, inconsistent identity, deformed hands, extra fingers, missing fingers, text, labels, watermark, logo"
   },
 
@@ -29,7 +30,7 @@
       "key": "C01",
       "kind": "char",
       "file": "C01-主角-H3.png",
-      "prompt": "Create a character reference sheet of a Chinese man in his early forties, slightly heavy build, square face, very short hair with a small ponytail at the back, black rectangular glasses, wearing a plain grey crew-neck T-shirt and dark trousers. Left: full body front view standing straight. Center: full body side view. Right: three head views — front face, three-quarter face, back of head. The same wardrobe in every view. Plain light grey seamless studio background, photorealistic cinematic photography, natural skin texture with visible pores, soft even studio lighting from above. no text, no labels, no watermark."
+      "prompt": "Create a character reference sheet of a Chinese man in his early forties, slightly heavy build, square face, very short hair with a small ponytail at the back, black rectangular glasses, wearing a plain grey crew-neck T-shirt and dark trousers. Left: full body front view standing straight. Center: full body side view. Right: three head views — front face, three-quarter face, back of head. The same wardrobe in every view. Plain light grey seamless studio background, photorealistic cinematic photography, natural skin texture with visible pores, soft even studio lighting from above. The background stays a flat unmarked light grey."
     },
     {
       "key": "S01",
@@ -37,7 +38,35 @@
       "file": "S01-琴行-H3.png",
       "w": 2048,
       "h": 1152,
-      "prompt": "Empty scene plate, no people. A small guitar teaching room in a Chinese southern city, 2020s. Pale mint-green walls, one hand-drawn children's poster taped to the wall, an old wooden stool, a black metal music stand with open sheet music, a tall window with soft late-afternoon light falling across bare floor tiles. Photorealistic cinematic still, natural film grain, lived-in and slightly worn, not staged. no people, no text, no watermark."
+
+      "_场景四查_说明": "kind=scene 必须写全 place / view / must_have / must_not_have，少一项 check_scene.py 就报错。must_not_have 是这个空间的免疫清单：把上一场、街景、店面、招牌、卷闸这些「这地方不该有」的东西全列进来，正向提示词里出现任何一个都会被拦。",
+      "place": "a small guitar teaching room inside a neighbourhood music school, interior only",
+      "view": "interior",
+      "must_have": [
+        "wooden stool",
+        "music stand",
+        "sheet music",
+        "tall window",
+        "pale mint-green wall",
+        "children's poster"
+      ],
+      "must_not_have": [
+        "roller shutter",
+        "shutter",
+        "shop sign",
+        "signboard",
+        "lettering",
+        "street",
+        "sidewalk",
+        "corridor",
+        "glass shopfront door",
+        "parked car",
+        "promotional banner",
+        "retail shelf",
+        "cashier counter"
+      ],
+
+      "prompt": "Empty scene plate, no people. Interior of a small guitar teaching room in a Chinese southern city, 2020s, camera at seated eye level looking across the room toward one wall. A tall window lets in soft late-afternoon light and lays a bright patch across bare floor tiles. The walls are pale mint-green, plain and unmarked, with one hand-drawn children's poster taped up on them. An old wooden stool with a pale polished seat stands beside a black metal music stand holding an open sheet music. Floor tiles are bare and swept clean. Everything is indoors, wall meeting floor and ceiling, a closed room that ends at the far wall. Only the one poster hangs on the walls; every other surface stays bare. Photorealistic cinematic still, natural film grain, lived-in and slightly worn."
     }
   ]
 }
