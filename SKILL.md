@@ -1,111 +1,175 @@
 ---
 name: winly-drama
 description: |
-  Winly Drama（WINLY）· 本地 MiniMax H3 出片生产线 V1.2.0。通用出片机，任何作品都能用。
-  一个入口走完：备资产图 → 写分镜 → 组装官方 Ref2VA 六段式 → 两道校验 → 锁定工作流提交 → 出片质检。
-  用于：Winly Drama / 出片 / 跑片 / 出低精度样片 / 写分镜 / 改分镜 / 重写分镜 /
-  这一章分镜 / 分镜校验 / 分镜太乱 / 角色漂 / 人物漂 / 对白被吞 / 声音偏弱 /
-  一个镜头里多出一个人 / 资产图 / 人物卡 / 场景卡 / 缺图补图 / 生成角色图 / 生成场景图 /
-  新作品出片 / 换一部戏做片 / 对账 / storyboard / shot list。
-  不用于：纯写小说正文（novel-core）、只写剧本不拍（novel-script）、
-  云端 Seedance 投喂（short-drama-director）、不绑 H3 的通用分镜（novel-storyboard）。
-version: 1.2.1
+  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.0.0。本地 MiniMax H3 出片。
+  丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图 → 拆分镜（直出 v3 JSON）→
+  前端机检 → 提交 ComfyUI 出片 → 后端抽帧质检。
+  用于：Winly Drama / 出片 / 跑片 / 一条龙 / 丢小说进去 / 拆分镜 / 写剧本 / 改编成片 /
+  低精度样片 / 分镜校验 / 角色漂 / 人物漂 / 对白被吞 / 一个镜头里多出一个人 /
+  资产图 / 人物卡 / 场景卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
+  不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
+version: 2.0.0
 agent_created: true
 ---
 
-# Winly Drama · H3 出片生产线
+# Winly Drama · 小说到成片
 
-**一句话**：这是一台出片机器，作品是塞进去的料。工具装在 skill 里，作品目录随便放，用 `--project` 指过去。
+**一句话**：丢进来的是小说或剧本，走出去的是片子。中间七个阶段，每个阶段都有一道过不去就不许往下走的门。
 
-**一个判断**：只要挂了参考图，官方就走 **Ref2VA 六段式**，不是三字段。
-格式错了，后面再怎么改措辞都是白改——这是历史上六代返工的病根。
+**一个判断**：只要挂了参考图，官方就走 **Ref2VA 六段式**，不是三字段。格式错了，后面再怎么改措辞都是白改——这是历史上六代返工的病根。
 
----
-
-## 一、两层结构（先分清这个）
-
-```
-skill（这套工具，装一次永久用）          作品（每次出片换一个，随便放哪）
-winly-drama\                            <作品根>\
-├─ SKILL.md                             ├─ 剧本\           分镜 v3 json
-├─ scripts\                             ├─ 资产卡\_refs\   喂 H3 的裁切图
-│   ├─ run_ep.py      ← 唯一出片通道      ├─ _台账\runs\     提交存档
-│   ├─ mk_prompt.py   ← 六段式组装        └─ 成片\           混音后的成片
-│   ├─ h3qc.py        ← 质检
-│   └─ validate_storyboard.py
-├─ templates\         ← 照着抄的模板
-└─ references\        ← 约束条例全文
-```
-
-**工具不知道任何作品的存在。** 作品根由 `--project` 传，或在配置里写 `project_root`。
-作品目录结构不合这套约定时，在配置里用 `refs_dir` / `storyboard_dir` / `ledger_dir` 改。
+**一个结构**：分镜的唯一真相是 v3 JSON。人读的分镜稿由 `render_md.py` 从 JSON 生成，不是手写。手写稿和 JSON 一旦分家，校验过的就不是出片的那个东西。
 
 ---
 
-## 二、新作品四步上手
-
-**第 0 步** 备资产图。没有人物卡、场景卡就先跑图——**这一步不许拿别的模型凑**，
-生成和出片必须同属 H3 体系，脸才对得上。做法见第十三节。
-
-**第 1 步** 建目录（名字随意，下面只是推荐）
+## 一、七阶段总览
 
 ```
-<作品根>\
-├─ 剧本\
-├─ 资产卡\_refs\
-├─ _台账\runs\
-└─ 成片\
+P0 立项锁  →  P1 剧本  →  P2 资产  →  P3 分镜  →  P4 前端校验  →  P5 出片  →  P6 后端质检
+   锁          体检         出卡        出 JSON       机检清零          提交         抽帧验片
 ```
 
-**第 2 步** 抄两份模板
+| 阶段 | 进去什么 | 出来什么 | 过不去的门 |
+|---|---|---|---|
+| **P0** 立项锁 | 用户的需求 | 锁台账（素材来源/画幅/段缝/画风） | 四项未锁 = 不开始 |
+| **P1** 剧本 | 小说原文 / 已有剧本 | 分集分场剧本 md | 台词体检不过 = 不进 P3 |
+| **P2** 资产 | 剧本里的人物场景 | `资产卡\_refs\` 下的图 | 主角卡缺失 = 不进 P5 |
+| **P3** 分镜 | 剧本 + 资产卡 | `storyboard-v3.json` | 帧数不在网格 = 不改 |
+| **P4** 前端校验 | v3 JSON + 配置 | 校验报告（`E_*` 清零） | 有 E 级 = 不提交 |
+| **P5** 出片 | 配置 + 图 | `成片\*.mp4` | 三道锁不过 = 不跑 |
+| **P6** 后端质检 | 成片 | 质检报告 + 人工四看 | 叠影/响度不达标 = 回 P3 改 |
+
+**P2 与 P3 可以并行**：分镜不依赖图出完，只依赖槽号约定。图没好也能先把 JSON 写完。
+
+---
+
+## 二、P0 立项锁（不锁完不许动笔）
+
+四道锁，逐项问，不许代填。
+
+| 锁 | 选项 | 未指定 |
+|---|---|---|
+| **素材来源** | ① 原创 ② 改编（有原著）③ 对标爆款 ④ 热点速成 | 停下问 |
+| **画幅** | 16:9 横屏 / 9:16 竖屏 / 21:9 宽幕 | 停下问 |
+| **段缝** | ① 末帧承接 ② 换机位硬切 ③ 空镜过渡 ④ 技巧转场 | 多段任务必问 |
+| **画风** | 写实 / 2.5D / 3D CG / 国漫 等 | 停下问 |
+
+**模型不用问**——本 skill 只有 MiniMax H3 一条路，这是设备决定的，不是偏好。
+
+**多段判定**：成片时长 ÷ 单段上限（本机实测 **单段 ≤10 秒**，写 10.8 秒会被吞 cut）> 1，即多段任务。
+
+锁的结果写成台账，放在作品根 `_台账\立项锁.md`，每项一行：
+
+```
+[LOCK] name=画幅 | value=9:16 | src=user | ev=用户原话"竖屏" | ts=2026-12-07
+```
+
+`src` 只许写 `user`。写 `default`、`agent`、`infer` 都算代填。
+
+---
+
+## 三、P1 剧本
+
+**读规则**（在 `short-drama-director` 下，见第四节）：
+
+```
+sd-script-engine/SKILL.md
+sd-script-engine/references/six-stage-pipeline.md
+sd-script-engine/references/dialogue-naturalization.md
+references/dialogue-doctor-7d.md
+```
+
+**产出**：`<作品根>\剧本\EP01.md`，分场写。
+
+**H3 特有的三条改法**（云端规则要落地成 H3 能拍的东西）：
+
+1. **一场戏 ≤ 10 秒的整数倍**。剧本按场写，但分镜按段切，场太长就在剧本里先标出切点。
+2. **每句台词标说话人 + 语气**。裸对话在六段式里会被模型认成旁白或换人。
+3. **写完先过台词体检**——单段不超过 3 句、短句不超过 7 字、称呼词不跑音。这三条是"对白被吞"的唯一成因。
+
+**门的判据**：剧本里每一场都能回答"这场戏是给谁看的、情绪的起和落在哪"。答不出来 = 回去改，别往分镜走。
+
+---
+
+## 四、规则库依赖（本 skill 不复制方法论）
+
+剧本、分镜、调度、表演这些方法论不在本 skill 里，在 **`short-drama-director`** 里。本 skill 只负责把它翻译成 H3 能执行的东西。
+
+**基础路径**：
+
+```
+C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\short-drama-director
+```
+
+| 阶段 | 必读 | 拿来干什么 |
+|---|---|---|
+| P1 剧本 | `sd-script-engine/SKILL.md` + `six-stage-pipeline.md` + `dialogue-naturalization.md` + `dialogue-doctor-7d.md` | 六阶段编剧链、台词拟人化、台词七维 |
+| P2 资产 | `sd-asset-engine/references/character-portrait-templates.md` + `scene-grid-template.md` | 立绘版面、场景五视图 |
+| P3 分镜 | `sd-storyboard-engine/SKILL.md` + `short-drama-camera-system.md` + `blocking-direction.md` + `wenxi-wuxi-storyboard-logic.md` + `acting-direction.md` | 机位体系、调度、分镜逻辑、表演层 |
+| P6 质检 | `sd-qc-engine/SKILL.md` + `machine-check-manual.md` | 判据标准 |
+
+**只读，不改，不抄。** 抄一份进来就成了两套口径，改一处忘一处，最后谁也不知道该信哪份。
+
+**路径不在时**（换了机器、别人拿走这个 skill）：降级用本 skill 内置的 `references\H3分镜与提示词约束条例-v2.md` 与 `-v2.1-Ref2VA六段式补充.md`。这两份是 H3 专属的硬约束，即使没有方法论库也能出片，只是分镜会平。
+
+**`short-drama-director` 的新定位**：规则库，不再是入口。它的锁体系是给云端 Seedance 设计的（七段式、M0/M1/M2 不出图、件数上限 3），和本 skill 的"自己出图自己出片"是两套契约。**不要把两边的交付规则混着用。**
+
+---
+
+## 五、P2 资产图
+
+**为什么必须用 H3 生图模型**：出片用的是 H3 权重，资产图也用 H3 生图权重，同一个体系里生成的脸才稳。换别的模型出卡，等于拿两张不同来源的脸去对齐。
+
+### 模型链路（已核实）
+
+| 环节 | 文件 | 位置 |
+|---|---|---|
+| UNet | `minimax\minimax_h3_image_pruned-Q8_0.gguf`（19.97 GB） | `models\diffusion_models\` |
+| 文本编码器 | `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors`（14.61 GB） | `models\text_encoders\` |
+| VAE | `minimax_h3_image_vae_fp16.safetensors`（1.09 GB） | `models\vae\` |
+
+采样 `euler` + `simple`，6 步，CFG 1.0。2048² 约 20 秒/张。**单实例、双卡分摊、串行排队**——UNet 在 cuda:0、编码器在 cuda:1，两张卡加起来已用 36 GB / 48 GB，开第二个实例必爆。
+
+### 用法
 
 ```powershell
-$T = "C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\winly-drama\templates"
-Copy-Item "$T\config.example.json"           "<作品根>\剧本\EP01-P1-配置.json"
-Copy-Item "$T\storyboard-v3.example.json"    "<作品根>\剧本\EP01-P1-场景-v3.json"
+& $PY "$S\scripts\gen_asset.py" --project $P --dry-run          # 环境 + 计划
+& $PY "$S\scripts\gen_asset.py" --project $P                    # 全部出
+& $PY "$S\scripts\gen_asset.py" --project $P --only C01,S01     # 补指定几张
 ```
 
-**第 3 步** 改配置里的这五项，其余先别动
-
-| 字段 | 改成 |
-|---|---|
-| `storyboard` | 你的分镜文件相对路径 |
-| `refs` | 你的参考图（`file` 文件名、`as` 换新名、`label` 标签） |
-| `storyboard` / `run_name` / `prefix` | 按集数场景命名 |
-| `project_root` | 留空，走命令行 `--project` 即可 |
-| `workflow.md5` | 第一次跑会报不符，确认是自己的图后 `--accept-fingerprint` |
-
-**skill 的真实路径**（本机）：
-
-```
-C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\winly-drama
-```
-
----
-
-## 三、四条命令
-
-以下 `$S` 指 skill 根、`$P` 指作品根、`$PY` 指 ComfyUI 的 python。
-
-| 命令 | 用途 |
-|---|---|
-| `& $PY "$S\scripts\gen_asset.py" --project $P [--spec 清单] [--dry-run] [--only C01,S01]` | 用 MiniMax H3 生图模型出资产图 |
-| `& $PY "$S\scripts\mk_prompt.py" <分镜json>` | 组装六段式 + 官方校验（`E_*` 必须清零） |
-| `& $PY "$S\scripts\validate_storyboard.py" <分镜json>` | 物理与内容禁令 |
-| `& $PY "$S\scripts\run_ep.py" --config <配置> --project $P --dry-run` | 三道锁 + 组装 + 双校验，**不提交** |
-| `& $PY "$S\scripts\run_ep.py" --config <配置> --project $P` | 正式出片（内部已含上面三步 + 自动质检） |
-
-**`run_ep.py` 是唯一出片通道。禁止自己写 curl、禁止自己搭图、禁止读别的 workflow。**
-
-`--project` 可以省略，省略时依次看：配置 `project_root` → 环境变量 `WINLY_PROJECT` → 脚本上一级。
-
----
-
-## 四、分镜 v3 格式
+清单读 `<作品根>\剧本\assets.json`，抄 `templates\assets.example.json`。
 
 ```json
 {
-  "project": "EP01-P1", "scene": "场景名", "fps": 24,
+  "out_dir": "资产卡\\_refs",
+  "defaults": { "w": 2048, "h": 2048, "steps": 6, "cfg": 1.0, "seed": 44 },
+  "assets": [
+    {"key": "C01", "kind": "char",  "file": "C01-主角-H3.png", "prompt": "Create a character reference sheet of ..."},
+    {"key": "S01", "kind": "scene", "file": "S01-琴行-H3.png", "w": 2048, "h": 1152, "prompt": "Empty scene plate, no people. ..."}
+  ]
+}
+```
+
+### 三种卡
+
+| 类型 | 尺寸 | 要点 |
+|---|---|---|
+| 角色全身卡 | 2048² | 左全身正面 / 中侧身 / 右三个头视图（正、四分之三、后脑），每张视图服装一致，纯浅灰背景 |
+| 不露脸角色卡 | 2048² | 三格：背影肩线 / 双手特写 / 鞋子，任何一格都不出现正脸 |
+| 场景空镜 | 2048×1152 | 开头 `Empty scene plate, no people`，结尾 `no people, no text, no watermark` |
+
+废片直接删，不用问。
+
+---
+
+## 六、P3 分镜（直出 v3 JSON）
+
+### 文件长什么样
+
+```json
+{
+  "project": "EP01-P1", "scene": "琴行", "fps": 24,
   "style": "The target video uses a realistic Chinese drama style with natural skin texture and soft daylight from a tall window.",
   "subjects": [
     {"tag":1,"type":"Subject","name":"Lin Zeye","sid":"S1","pics":[1],
@@ -122,58 +186,94 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 }
 ```
 
-- `seconds` 必须落在 17k+5 帧网格：5.167 / 5.875 / 6.583 / 7.292 / 8.0 / 8.71 / 9.42 / 10.125 …
-- **单段 ≤ 10 秒**。10.8 秒段长模型撑不住，会把后面的 cut 吞成定格。
+- `seconds` 必须落在 **17k+5 帧网格**：5.167 / 5.875 / 6.583 / 7.292 / 8.0 / 8.71 / 9.42 / 10.125
+- **单段 ≤10 秒**，10.8 秒模型撑不住，会把后面的镜头吞成定格
 - `pics` 是参考图槽号（1–5），决定 `<Picture k>` 编号，必须与挂图顺序一致
-- `appears` 写本段出场的主体 tag。**执行器按它决定本段挂哪几张图**，不在场的人不给图
+- `appears` 写本段出场的主体 tag，执行器按它决定挂哪几张图——**不在场的不给图**
 - 完整含注释版：`templates\storyboard-v3.example.json`
 
----
-
-## 五、六段式正文怎么落笔
+### 六段式正文怎么写
 
 | 要素 | 写 | 不写 |
 |---|---|---|
 | 人物 | `<Subject 1> (S1)` 跨段同一编号 | `the teacher`、裸 `he`、`a student`（不定指会造新人） |
 | 台词 | `<d>[Chinese] 原文逐字</d>`，说完接 `He closes his lips` | 中文双引号（会被烧成字幕） |
 | 朝向 | **固定物锚**：面对门口 / 背对窗 / 身体朝她转了半圈 | `at the left of frame`、`画面右侧` |
-| 景别 | **裁切线**：头顶到腰际之间切断 | `中景`、`特写`、`50mm`、`shallow depth of field` |
+| 景别 | **裁切线**：头顶到腰际之间切断 | `中景`、`特写`、`50mm` |
 | 运镜 | `Push In` / `Pan Left` / `Static Shot` / `Arc Shot` + 幅度 + 速度 | 焦段、机位高度当运镜 |
 | 切镜 | `[Shot 2] At 00:03.500, the shot cuts to` | `At about 1 second`、给 `[Shot 1]` 加时间 |
 | 声音 | 1–4 句具体声源 | `Room tone.` 一句话交差 |
 | 配乐 | 配器+速度+力度，或 `N/A` | tense / sad / 紧张 / 悲伤 |
-| 长度 | 7.29 秒段 **146–510 词** | 低于下限（模型会自己填内容补空） |
+| 长度 | 7.29 秒段 **146–510 词** | 低于下限（模型自己填内容补空） |
 
 **一段一个主要动作。** 写第二个动作等于两个都不做。
 
----
-
-## 六、三大红线
+### 三大红线
 
 1. **禁画面左右**——只许绝对方位与固定物锚。这是站位漂移的根因
 2. **禁景别词与焦段**——模型不认，它只认身体裁切线
 3. **禁裸否定句**——`nobody else`、`does not appear`、`without anyone` 全部反向凑数
 
-控人数不要靠喊数量。靠两件事：**只描述在场主体的动作**，以及**不给不在场的人挂参考图**。
-确需提一句人数时，用一次性的正向陈述并放在段末，出片后必须核对人数。
+控人数不靠喊数量。靠两件事：**只描述在场主体的动作**，以及**不给不在场的人挂参考图**。
+
+### 写完渲染人读稿
+
+```powershell
+& $PY "$S\scripts\render_md.py" "<作品根>\剧本\EP01-P1-琴行-v3.json"
+```
+
+输出同目录 `.md`。这份是给人看的，**不要手改**——要改就改 JSON 再重渲染。
 
 ---
 
-## 七、出片闸门（不许跳过）
+## 七、P4 前端校验（第一道检验）
 
-提交前必须报出这三个数，等确认再跑：
+三道一起跑，全过才允许提交。
 
-```
-段数 / 总时长 / 画幅    +   预计耗时
-```
+| 命令 | 查什么 | 通过标准 |
+|---|---|---|
+| `validate_storyboard.py <json>` | 帧数网格、单段上限、槽号、主体一致性、禁令词 | 0 违规 |
+| `mk_prompt.py <json>` | 组装六段式 + 官方格式校验 | `E_*` 清零 |
+| `run_ep.py --config <cfg> --project <P> --dry-run` | 三道锁 + 组装 + 双校验，**不提交** | 三道锁全过 |
 
-只许出 **Draft 736×416**。要 720P 或 1080P，先跑 Draft 验完再说。
+**这一层查的是"稿子对不对"**：帧数、结构、槽号、字数、语法。查不出画面好不好看。
 
 ---
 
-## 八、双引擎 A / B
+## 八、P5 出片
 
-配置里 `"engine"` 一个字段切换，代码与三道锁完全共用：
+### 闸门（不许跳过）
+
+提交前报三个数，等确认：
+
+```
+段数 / 总时长 / 画幅   +   预计耗时
+```
+
+只许先出 **Draft 736×416**。要 720P 或 1080P，先跑 Draft 验完再说。
+
+### 命令
+
+```powershell
+& $PY "$S\scripts\run_ep.py" --config <配置> --project $P --dry-run
+& $PY "$S\scripts\run_ep.py" --config <配置> --project $P
+```
+
+**`run_ep.py` 是唯一出片通道。** 禁止自己写 curl、禁止自己搭图、禁止读别的 workflow。
+
+### 三道锁
+
+| 锁 | 查什么 | 不过怎么办 |
+|---|---|---|
+| 锁一 | 工作流 MD5 与配置一致 | 默认中止 / `--unlock-once` / `--accept-fingerprint` |
+| 锁二 | 契约节点在，312 正好 31 个 widget | 换 B 引擎，或查插件是否被升级 |
+| 锁三 | 所有 `class_type` 已注册 | 缺 `H3SeamlessChainSampler` = 没重启 ComfyUI |
+
+锁二严格的原因：31 个 widget 位次决定参数填哪个格子，多一位就整体错位且不报错。
+
+### 双引擎
+
+配置里 `"engine"` 一个字段切换，代码与三道锁共用：
 
 | | A | B（默认） |
 |---|---|---|
@@ -184,156 +284,129 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 
 B 出问题就改 `"engine": "A"`，零成本回滚。详见 `references\B路改造与回滚说明.md`。
 
-**B 路三个特殊点**：节点输入名是中文；每段只挂 `appears` 里的人；没有 SaveVideo，「自动成片」自己落盘。
+**B 路三个特殊点**：节点输入名是中文；每段只挂 `appears` 里的人；无 SaveVideo，「自动成片」自己落盘，执行器扫 `ComfyUI\output` 取新 mp4。
 
 ---
 
-## 九、三道锁
+## 九、P6 后端质检（第二道检验）
 
-| 锁 | 查什么 | 不过怎么办 |
-|---|---|---|
-| 锁一 | 工作流 MD5 与配置一致 | 默认中止 / `--unlock-once` / `--accept-fingerprint` |
-| 锁二 | 契约节点在，312 正好 31 个 widget | 换 B 引擎（不依赖 312）或查插件是否被升级 |
-| 锁三 | 所有 `class_type` 已注册 | B 引擎缺 `H3SeamlessChainSampler` = 没重启 ComfyUI |
-
-锁二严格的原因：31 个 widget 位次决定参数填哪个格子，多一位就整体错位且不报错。
-
----
-
-## 十、出片后对账（不做等于没交付）
+**这一层查的是"画面对不对"，前端查不出来。**
 
 `run_ep.py` 自动跑 `h3qc.py`：
 
 ```
-每段帧数 17k+5   分辨率 32 倍数   响度 −14±1 LUFS
-真峰 ≤ −1 dBTP   接缝无叠影（清晰度 ≥ 邻帧 65%）
+每段帧数 17k+5      分辨率 32 倍数       响度 −14±1 LUFS
+真峰 ≤ −1 dBTP      接缝无叠影（清晰度 ≥ 邻帧 65%）
 ```
 
 再人工过四件事：**台词、身份、人数、手与道具结构**。
 
 响度 `loudnorm=I=-14:TP=-1:LRA=11`，单遍会超峰，**必须两遍**（第二遍 `linear=true`，必要时补 `alimiter=limit=0.891`）。
 
----
-
-## 十一、分工边界
-
-写小说正文 → `novel-core`；只写剧本 → `novel-script`；人物场景卡 → `novel-characters` / `novel-art`；
-成片连戏审查 → `short-drama-review`；云端 Seedance 投喂 → `short-drama-director`（字段不同，**不要混用**）。
+**出了问题回 P3 改 JSON，不回 P1 改剧本。** 只有"这场戏本身不成立"才回 P1。
 
 ---
 
-## 十二、实战教训（换集前先读）
+## 十、项目目录
+
+```
+<作品根>\
+├─ 剧本\             EP01.md、EP01-P1-琴行-v3.json、assets.json
+├─ 资产卡\_refs\     C01-主角-H3.png、S01-琴行-H3.png
+├─ _台账\            立项锁.md、runs\（提交存档）、assets\
+└─ 成片\             EP01-P1-mix_00001_.mp4
+```
+
+工具不知道任何作品的存在。作品根由 `--project` 传，或在配置里写 `project_root`。
+目录不合这套约定时，用配置里 `refs_dir` / `storyboard_dir` / `ledger_dir` 覆盖。
+
+**skill 真实路径（本机）**：
+
+```
+C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\winly-drama
+```
+
+---
+
+## 十一、实战教训（换集前先读）
 
 | 症状 | 真实原因 | 处理 |
 |---|---|---|
 | 模型自己加台词、加人 | 六段式字数低于下限 | 补到 146 词以上，长复合句少句号 |
-| 一个镜头里两个人 | 不定指 `a student` / 全局挂人像 / 数量锁 | 只用 `<Subject N>`；按 `appears` 分段挂图 |
+| 一个镜头里两个人 | 不定指 `a student` / 全局挂人像 | 只用 `<Subject N>`；按 `appears` 分段挂图 |
 | 人脸漂移 | `<Subject N>` 编号跨段变了，或 `retention` 没写具体特征 | 全链同一编号，retention 写脸型发型衣服 |
 | 段缝叠影 | 末帧图像重画 | 换 B 引擎 |
-| 对白被吞 | 台词粘成串、单段超 3 句、称呼词跑音 | 单段 ≤3 句，短句 ≤7 字，改实词占字数 |
+| 对白被吞 | 台词粘成串、单段超 3 句、称呼词跑音 | 单段 ≤3 句，短句 ≤7 字 |
 | 声音偏小 | 单遍 loudnorm 未达标 | 两遍，第二遍 `linear=true` |
 | 道具结构错 | 没写死结构 | 正文写明构件数量，如"两侧各三钮、共六钮" |
 | 提交报节点未注册 | ComfyUI 没重启 | 重启后等 60 秒再查 `/object_info` |
-| 找不到成片 | B 节点无 SaveVideo | 扫 `ComfyUI\output` 下新 mp4，或看节点报告 |
-| 脸和片子对不上 | 资产图用了别的模型生成 | 用 `gen_asset.py`，同一套 H3 权重 |
+| 找不到成片 | B 节点无 SaveVideo | 扫 `ComfyUI\output` 下新 mp4 |
+| 脸和片子对不上 | 资产图用了别的模型 | 用 `gen_asset.py`，同一套 H3 权重 |
+| 分镜稿和 JSON 不一致 | 手改了 md | md 是渲染产物，只改 JSON |
 
 ---
 
-## 十三、资产图生成（没有图先跑这里）
+## 十二、命令速查
 
-**为什么必须用这个**：出片用的是 H3 权重，资产图也用 H3 生图权重，
-同一个体系里生成的脸才稳。换别的模型出卡，等于拿两张不同来源的脸去对齐。
-
-### 模型链路（已核实）
-
-| 环节 | 文件 | 位置 |
-|---|---|---|
-| UNet | `minimax\minimax_h3_image_pruned-Q8_0.gguf`（19.97 GB） | `models\diffusion_models\` |
-| 文本编码器 | `qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors`（14.61 GB） | `models\text_encoders\` |
-| VAE | `minimax_h3_image_vae_fp16.safetensors`（1.09 GB） | `models\vae\` |
-
-采样：`euler` + `simple`，6 步，CFG 1.0，denoise 1.0。出 2048² 约 20 秒/张。
-
-### 用法
+`$S` = skill 根，`$P` = 作品根，`$PY` = ComfyUI 的 python。
 
 ```powershell
 $S  = 'C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\winly-drama'
 $P  = '<作品根>'
+$PY = 'D:\comfyui_V10.3_整合版（绘世）\python\python.exe'
 
-# 先空跑，只做环境检查和计划清单
+# 资产
 & $PY "$S\scripts\gen_asset.py" --project $P --dry-run
-
-# 正式生成
 & $PY "$S\scripts\gen_asset.py" --project $P
 
-# 只补某几张
-& $PY "$S\scripts\gen_asset.py" --project $P --only C01,S01
+# 分镜 → 人读稿
+& $PY "$S\scripts\render_md.py" "$P\剧本\EP01-P1-琴行-v3.json"
+
+# 前端校验
+& $PY "$S\scripts\validate_storyboard.py" "$P\剧本\EP01-P1-琴行-v3.json"
+& $PY "$S\scripts\mk_prompt.py" "$P\剧本\EP01-P1-琴行-v3.json"
+
+# 出片
+& $PY "$S\scripts\run_ep.py" --config "$P\剧本\EP01-P1-配置.json" --project $P --dry-run
+& $PY "$S\scripts\run_ep.py" --config "$P\剧本\EP01-P1-配置.json" --project $P
 ```
 
-清单默认读 `<作品根>\剧本\assets.json`，抄 `templates\assets.example.json` 改。
+---
 
-### 清单长什么样
+## 十三、分工边界
 
-```json
-{
-  "out_dir": "资产卡\\_refs",
-  "defaults": { "w": 2048, "h": 2048, "steps": 6, "cfg": 1.0, "seed": 44 },
-  "assets": [
-    {"key": "C01", "kind": "char",  "file": "C01-主角-H3.png",   "prompt": "Create a character reference sheet of ..."},
-    {"key": "S01", "kind": "scene", "file": "S01-琴行-H3.png", "w": 2048, "h": 1152, "prompt": "Empty scene plate, no people. ..."}
-  ]
-}
-```
+| 要什么 | 去哪 |
+|---|---|
+| 写小说正文 | `novel-core` |
+| 只要剧本不拍 | `novel-script` |
+| 人物场景卡的美术设计 | `novel-characters` / `novel-art` |
+| 成片连戏审查（跨集） | `short-drama-review` |
+| 云端 Seedance 投喂 | `short-drama-director`（**字段不同，不要混用**） |
+| 从小说到成片一条龙 | **本 skill** |
 
-`kind` 只是给人看的分类，不影响生成；尺寸靠 `w`/`h` 覆盖。
-
-### 三种卡怎么写
-
-| 类型 | 尺寸 | 写法要点 |
-|---|---|---|
-| 角色全身卡 | 2048² | 左全身正面 / 中侧身 / 右三个头视图（正、四分之三、后脑），**每张视图服装一致**，纯浅灰背景 |
-| 半角色卡（不露脸角色） | 2048² | 分三格：背影肩线 / 双手特写 / 鞋子，任何一格都不出现正脸 |
-| 场景空镜 | 2048×1152 | 开头写 `Empty scene plate, no people`，结尾写 `no people, no text, no watermark` |
-
-### 生成后的两件事
-
-1. **看图挑**：一次通常出得来，不对就换 seed 重抽；废片直接删，不用问
-2. **进配置**：把文件放进 `<作品根>\资产卡\_refs\`（或清单的 `out_dir`），
-   然后在出片配置的 `refs` 里登记，`as` 字段**每次换新文件名**，否则会命中缓存读旧图
-
-### 顺序提醒
-
-资产图 → 分镜里 `subjects[].pics` 对齐槽号 → 出片配置 `refs` 对齐槽号 → 空跑。
-这三处的槽号必须一致，错一个就是把人脸接到场景上。
+---
 
 ## 十四、版本与同步（改完必须做，不许跳过）
 
-**规矩一：改就升版本。** frontmatter 的 `version` 必须递增，不许原地改。补一句话、修一个错字都算。
+**规矩一：改就升版本。** frontmatter 的 `version` 必须递增，补一句话也算。
 
 | 改动性质 | 怎么升 | 例子 |
 |---|---|---|
-| 补内容、修 bug、加脚本 | 第三位 +1 | 1.2.0 → 1.2.1 |
-| 换引擎、加新流程、改结构 | 第二位 +1 | 1.2.1 → 1.3.0 |
-| 推倒重写、不兼容 | 第一位 +1 | 1.3.0 → 2.0.0 |
+| 补内容、修 bug、加脚本 | 第三位 +1 | 2.0.0 → 2.0.1 |
+| 加阶段、改结构、换引擎契约 | 第二位 +1 | 2.0.1 → 2.1.0 |
+| 推倒重写、不兼容 | 第一位 +1 | 1.2.1 → **2.0.0** |
 
-**规矩二：改就推仓库。** 本机 skill 目录已经是 git 仓库，remote 指向 GitHub。
+**规矩二：改就推仓库。** 本机 skill 目录已是 git 仓库。
 
 ```powershell
-$S = "C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\winly-drama"
-git -C $S status            # 先看改了什么
+git -C $S status
 git -C $S add -A
-git -C $S commit -m "chore: v1.2.1 补充版本与同步规则"
+git -C $S commit -m "chore: v2.0.1 改了什么"
 git -C $S push
 ```
 
-仓库：`https://github.com/nhwinlin/winly-drama-skill`（public，main 分支）
+仓库：`https://github.com/nhwinlin/winly-drama-skill`（public，main）
 
-**规矩三：推完核对远端。** commit 成功不等于推上去了，看一眼 raw。
+**规矩三：推完核对远端。** commit 成功 ≠ 推上去了；`raw.githubusercontent.com` 有 CDN 缓存，要用 API 核。
 
-```powershell
-(Invoke-WebRequest "https://raw.githubusercontent.com/nhwinlin/winly-drama-skill/main/SKILL.md" -UseBasicParsing).Content -split "`n" | Select-String "^version:"
-```
-
-**不推会怎样。** 本机改了、仓库没改，换台机器拉下来的就是旧版；下次对着旧版改，等于把这轮的修复重新丢掉一次。
-
-**别推的东西**：`__pycache__`、`*.pyc`、任何作品产出（成片、资产卡、台账）都不属于这个仓库，已在 `.gitignore` 里挡住。仓库里只有工具和规范，不含任何一部戏的素材。
+**别推的东西**：`__pycache__`、`*.pyc`、任何作品产出（成片、资产卡、台账）都不属于这个仓库，已在 `.gitignore` 里挡住。
