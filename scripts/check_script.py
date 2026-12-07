@@ -159,11 +159,17 @@ CLEAN = re.compile(r"[，。？！、；：…—·「」\s]")
 
 
 def _sb_lines(s):
-    """分镜里数台词：老格式数 dialogue[]，v3 稿把台词嵌在 desc 的 <d>…</d> 里。"""
+    """分镜里数台词：老格式数 dialogue[]；v3 稿的台词嵌在主镜与各切镜 desc 的 <d>…</d> 里，
+    必须把 cuts 一起扫，否则段内的台词全在 cut 上时会被数成 0（v8 段 4 就踩过）。"""
     dlg = s.get("dialogue") or []
     if dlg:
         return [str(d.get("line") or "") for d in dlg]
-    return [LANG_TAG.sub("", x) for x in DLG_TAG.findall(s.get("desc") or "")]
+    bodies = [s.get("desc") or ""]
+    bodies += [c.get("desc") or "" for c in (s.get("cuts") or [])]
+    out = []
+    for b in bodies:
+        out += [LANG_TAG.sub("", x) for x in DLG_TAG.findall(b)]
+    return out
 
 
 def check_seg_dialogue(segs, order, storyboard):
