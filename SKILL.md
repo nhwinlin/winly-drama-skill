@@ -1,7 +1,7 @@
 ---
 name: winly-drama
 description: |
-  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.5.1。本地 MiniMax H3 出片。
+  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.5.2。本地 MiniMax H3 出片。
   丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图（场景四查 + 道具卡）→ 拆分镜（直出 v3 JSON）→
   前端机检 → 提交 ComfyUI 出片 → 后端抽帧质检。
   用于：Winly Drama / 出片 / 跑片 / 一条龙 / 丢小说进去 / 拆分镜 / 写剧本 / 改编成片 /
@@ -13,7 +13,7 @@ description: |
   景别变化 / 段内推近 / 画框裁到哪 / 切镜裸代词 / 光照冲突 / 画面里出现招牌文字 /
   资产图 / 人物卡 / 场景卡 / 道具卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.5.1
+version: 2.5.2
 agent_created: true
 ---
 
@@ -572,6 +572,24 @@ B 出问题就改 `"engine": "A"`，零成本回滚。详见 `references\B路改
 
 注意这条输出链接到的是**单帧封面**，不是成片。真成片由采样器自己落在 `ComfyUI\output\h3_projects\<project_dir>\finals\final_*.mp4`（每段另有 `seg_*.mp4`），`run_ep.py` 已按这个路径收取。别去扫 `output\video\`，那里的 mp4 只有 1 帧。
 
+### 单卡实例的设备回退（V2.5.2 · 只起一个实例时必须走）
+
+**为什么加**：`gen_asset.py` 的 `DEFAULTS` 与导演台工作流节点 142 都把 clip 写死 `cuda:1`（双卡分摊）。只起 GPU0 一个实例（`--cuda-device 0`）时，ComfyUI 只暴露 `['cpu','cuda:0']`，`/prompt` 直接回：
+
+```
+HTTP 400 prompt_outputs_failed_validation
+node_errors: {"142": value_not_in_list  device: 'cuda:1' not in ['cpu','cuda:0']}
+```
+
+一张图、一段视频都出不来，而且报错在提交阶段，前面三道锁、四道门全绿，容易误判成稿子问题。
+
+**做法**：`gen_asset.py` 的 `resolve_devices(d)` 与 `run_ep.py` 的 `fix_devices(prompt)` 都在提交前查 `/object_info/CLIPLoaderMultiGPU` 的**可选 device 列表**（注意它在 `input.optional.device`，不在 `required` 里），不在列表就回退到第一个 `cuda:*`，并打印 `设备回退（本实例只看得见 [...]）：CLIPLoaderMultiGPU#142:cuda:1→cuda:0`。
+
+工作流文件受指纹锁保护，**不许改源文件**，只能在内存里的 prompt 上改——`fix_devices` 就挂在 `build_api` / `build_api_b` 之后、落盘存档之前。
+
+双卡双实例并行时这段不触发（cuda:1 就在列表里），可以留着。
+
+
 ---
 
 ## 九、P6 后端质检（第二道检验）
@@ -837,6 +855,7 @@ git -C $S push
 
 | 版本 | 改了什么 |
 |---|---|
+| 2.5.2 | 修「单卡实例一张都出不来」：`gen_asset.py` 的 `DEFAULTS` 与导演台工作流节点 142 都把 clip 写死 `cuda:1`（双卡分摊），只起 GPU0 一个实例时提交直接 `HTTP 400 value_not_in_list：device 'cuda:1' not in ['cpu','cuda:0']`，图和片全卡在提交阶段。新增 `gen_asset.resolve_devices(d)` 与 `run_ep.fix_devices(prompt)`，提交前查 `/object_info/CLIPLoaderMultiGPU` 的可选设备（在 `input.optional.device`，不是 `required`），不在列表就回退第一个 `cuda:*` 并打印回退提示；工作流文件受指纹锁保护，只在内存 prompt 上改。双卡双实例时不触发 |
 | 2.5.1 | 补两处「新规则自己没接上」：① check_scene.py 的 L4 槽位校验只扫 subjects、不扫 props——道具占了第 4 槽而配置只有 3 条，L4 照样报绿，要等 un_ep.prep_refs 才炸（V2.4.3 道具升格时漏的）；② alidate_storyboard.py 的 P-03 主镜永远取不到景别——它只从 cuts[].size 取，段级 size 不接进来，主镜一有细节词就无限报 P-03 |
 | 2.5.0 | 评估 GitHub `OpenMontageInc/OpenMontage`（86k★，AGPL-3.0，**只借方法论不 vendor**）后融 A 档三件，全部落在提示词层与校验层：① **变化向量**——v3 稿新增段级 `shots[].size`（六档同 cut），`mk_prompt.build_framing_change()` 把「首镜 → 末镜」链路编译成一句变化句插入提示词（`The frame starts on a full shot … and tightens to a tight insert shot …the camera pushes in with small amplitude at slow speed, and whatever is being handled stays whole inside the frame while it happens.`），跳一档/反向/先收后回各有写法；出处是 OpenMontage 5-aspect 骨架 Spatial 槽的 `how those CHANGE across the beat`，治 13 秒琴身被裁。② **每镜重挂锚**——`P-06` 拦「切镜第一句以人称代词开头、同句没有 `<Subject n>`」，出处 Seedance 指南「模型把每个 Shot 当冷启动，代词接不住」，与 `P-04` 分工（肢体句归 P-04，不重复报），治 47 秒凭空长手。③ **视觉三条**——`P-07`（切镜有 size 段级没写，变化链路算不出）、`B-05`（v3 稿段内镜头数超 `max(2,秒/4)`，原来只有老格式的 `B-01` 管）、`W-15`（同镜光照冲突，模型只取一个）、`W-16`（正文要求画面出现可读文字，横版模型烧成糊块）。`W-17`（单句 and 链）实测误报太多，明确不启用。实测：正例 0 违规 4 提示、官方八项全绿；三负例分别命中 `P-06` / `W-15` / `W-16`；旧稿 v4 仍 14 条红（P-01 9 / P-04 1 / P-05 4），行为无回归 |
 | 2.4.3 | 补两处「技术检满分、画面全错」：① **道具升格为主体**——v3 稿新增 `props`（tag/name/sid/pics/desc/hold/retention），`mk_prompt` 把 `hold` 编译成逐段下发的道具锚（"stays fully inside the frame from the first frame to the last… shown at its full size"），`build_retention` 对 Prop 换默认保留句；新增 `P-01`（用了道具没立卡 / 立了卡本段 `appears` 没带）、`P-02`（出场但没写谁持怎么持在哪）、`P-03`（极近细节句没配 insert/close）② **切镜景别进 schema**——`cuts[].size`（wide/full/medium/mcu/close/insert）编译成「术语 + 裁切线」，`cuts[].angle`（eye/low/high/ots/window/behind），新增 `P-05`（涉及道具或细节的 cut 没写 size）、`W-12`（没写 angle）③ **肢体归属**——`P-04` 按「片段」（句 + `</d>` 台词尾切开）查：肢体特写片段里没有 `<Subject n>` 就报，`W-13` 兜常驻特征（callus/knuckle/forearm）；`summary` 自动补 `cast_guard`（每条手臂都接在肩上）④ 新增 **`qc_semantic.py`** 语义核对表（每段首/中/尾 3 帧 + 三问清单），`run_ep` 成片后自动调用，且明说「这张表不看，不许说成片过了」 |

@@ -82,6 +82,34 @@ def check_env(d):
     return ok
 
 
+def resolve_devices(d):
+    """把写死的 device 回退到本实例真看得见的设备。
+
+    病灶：DEFAULTS 里 unet 走 cuda:0、clip 走 cuda:1（双卡分摊）。
+    只起 GPU0 一个实例时，ComfyUI 暴露的设备列表只有 ['cpu','cuda:0']，
+    提交直接 HTTP 400 value_not_in_list（device: 'cuda:1' not in [...]），一张都出不来。
+    """
+    try:
+        info = http_json("/object_info/CLIPLoaderMultiGPU", timeout=30)
+        inp = (info or {}).get("CLIPLoaderMultiGPU", {}).get("input", {}) or {}
+        opts = None
+        # device 是这个节点的 optional 输入（required 里只有 clip_name / type），两处都试
+        for sect in ("required", "optional"):
+            opts = (inp.get(sect) or {}).get("device")
+            if opts:
+                break
+        allowed = list(opts[0]) if isinstance(opts, (list, tuple)) and opts and isinstance(opts[0], (list, tuple)) else []
+    except Exception:
+        return
+    if not allowed:
+        return
+    fallback = next((x for x in allowed if str(x).startswith("cuda")), allowed[0])
+    for k in ("device_unet", "device_clip"):
+        if d.get(k) not in allowed:
+            print("  ! %s=%s 不在本实例可用设备 %s，回退 %s" % (k, d.get(k), allowed, fallback))
+            d[k] = fallback
+
+
 def build(asset, d):
     p = asset["prompt"].strip()
     prefix = "资产/%s" % asset["key"]
@@ -218,6 +246,8 @@ def main():
     if not check_env(d):
         print("\n× 环境不齐，先解决上面标 [] 的项")
         sys.exit(1)
+
+    resolve_devices(d)
 
     if not scene_preflight(assets):
         print("\n× 场景卡没过自检，一张都没提交（省下的时间够你改提示词）")

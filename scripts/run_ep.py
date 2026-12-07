@@ -541,6 +541,38 @@ def build_api_b(wf, doc, texts, refs, cfg):
     return prompt, total_frames
 
 
+def fix_devices(prompt):
+    """把工作流里写死的 device 校正到本实例真看得见的设备。
+
+    病灶：导演台工作流节点 142（CLIPLoaderMultiGPU）widget 存的是 cuda:1（双卡分摊）。
+    只起 GPU0 一个实例时，ComfyUI 只暴露 ['cpu','cuda:0']，提交直接
+    HTTP 400 value_not_in_list，一段都不出。工作流文件受指纹锁保护，不能改源文件，
+    只能在提交前改内存里的 prompt。
+    """
+    try:
+        info = json.load(urllib.request.urlopen(HOST + "/object_info/CLIPLoaderMultiGPU", timeout=30))
+        inp = (info or {}).get("CLIPLoaderMultiGPU", {}).get("input", {}) or {}
+        opts = None
+        for sect in ("required", "optional"):
+            opts = (inp.get(sect) or {}).get("device")
+            if opts:
+                break
+        allowed = list(opts[0]) if isinstance(opts, (list, tuple)) and opts and isinstance(opts[0], (list, tuple)) else []
+    except Exception:
+        return
+    if not allowed:
+        return
+    fallback = next((x for x in allowed if str(x).startswith("cuda")), allowed[0])
+    fixed = []
+    for nid, node in prompt.items():
+        ins = node.get("inputs") or {}
+        if "device" in ins and ins["device"] not in allowed:
+            fixed.append("%s#%s:%s→%s" % (node.get("class_type"), nid, ins["device"], fallback))
+            ins["device"] = fallback
+    if fixed:
+        print("     设备回退（本实例只看得见 %s）：%s" % (allowed, "，".join(fixed)))
+
+
 def post(path, obj):
     req = urllib.request.Request(HOST + path, data=json.dumps(obj).encode("utf-8"),
                                  headers={"Content-Type": "application/json"})
@@ -659,6 +691,8 @@ def main():
                          v["inputs"]["引导帧数"]))
     else:
         prompt, total_frames = build_api(wf, doc, texts, refs, cfg)
+
+    fix_devices(prompt)
 
     # 存档：提交前把完整 prompt 落盘，出问题能查到底发了什么
     run_dir = os.path.join(LEDGER, "%s_%s" % (cfg["run_name"], stamp))
