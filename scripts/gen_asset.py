@@ -32,16 +32,46 @@ DEFAULT_NEG = (
     "text, labels, watermark, logo"
 )
 
+STYLE_TAIL = {
+    # 3D 国漫（仿三维国风动画）：画风靠正向提示词的尾句钉住，负向分支被 ConditioningZeroOut 清零，不靠 negative
+    "3d_guoman": (
+        " Rendered as a Chinese 3D animated feature film: fully three-dimensional volume, "
+        "physically based materials, subsurface-scattering skin with fine pores and faint "
+        "flaws, fabric with visible weave and thread, hair as thin three-dimensional strands, "
+        "cinematic depth of field, volumetric light, soft global illumination and real contact "
+        "shadows on surfaces. High-end CG animation look — not a drawing, no cel shading, "
+        "no ink outline, no flat colour blocks."
+    ),
+    "photoreal": " Shot as live-action photoreal cinematography.",
+}
+STYLE = "3d_guoman"
+
+STYLE_NEG = {
+    # 3D 国漫（仿三维国风动画，2026-12 起为默认画风）
+    "3d_guoman": (
+        "cel shading, flat shading, 2d anime, manga line art, ink outline, thick black contour, "
+        "poster flat color, screentone, chibi proportions, plastic skin, airbrushed, over-smoothed, "
+        "beautified, different faces, inconsistent identity, deformed hands, extra fingers, "
+        "missing fingers, text, labels, watermark, logo"
+    ),
+    # 写实影视
+    "photoreal": (
+        "cartoon, anime, cel shading, 3d render look, plastic skin, airbrushed, over-smoothed, "
+        "beautified, different faces, inconsistent identity, deformed hands, extra fingers, "
+        "missing fingers, text, labels, watermark, logo"
+    ),
+}
+
 DEFAULTS = {
     "w": 2048, "h": 2048, "steps": 6, "cfg": 1.0, "seed": 44,
     "sampler": "euler", "scheduler": "simple", "denoise": 1.0,
-    "unet": "minimax\\minimax_h3_image_pruned-Q8_0.gguf",
+    "unet": "minimax/minimax_h3_image_pruned-Q8_0.gguf",
     "clip": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
     "clip_type": "minimax",
     "vae": "minimax_h3_image_vae_fp16.safetensors",
     "device_unet": "cuda:0",
-    "device_clip": "cuda:1",
-    "negative": DEFAULT_NEG,
+    "device_clip": "cuda:0",
+    "negative": STYLE_NEG["3d_guoman"],
 }
 
 
@@ -112,6 +142,8 @@ def resolve_devices(d):
 
 def build(asset, d):
     p = asset["prompt"].strip()
+    if STYLE in STYLE_TAIL and STYLE_TAIL[STYLE].strip() not in p:
+        p = p + STYLE_TAIL[STYLE]
     prefix = "资产/%s" % asset["key"]
     return {
         "1": {"class_type": "UnetLoaderGGUFMultiGPU",
@@ -228,6 +260,11 @@ def main():
         sys.exit(2)
 
     spec = json.load(io.open(spec_file, encoding="utf-8"))
+    global STYLE
+    STYLE = str(spec.get("style") or STYLE)
+    if STYLE not in STYLE_TAIL:
+        print("× 未知画风 %s，可选：%s" % (STYLE, " / ".join(STYLE_TAIL)))
+        sys.exit(2)
     d = dict(DEFAULTS)
     d.update(spec.get("defaults") or {})
 
@@ -238,7 +275,7 @@ def main():
         assets = [x for x in assets if x.get("key") in want]
 
     print("=" * 70)
-    print("  资产图生成 · %d 项" % len(assets))
+    print("  资产图生成 · %d 项 · 画风 %s" % (len(assets), STYLE))
     print("  作品 %s" % root)
     print("  输出 %s" % out_dir)
     print("=" * 70)

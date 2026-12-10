@@ -1,7 +1,7 @@
 ---
 name: winly-drama
 description: |
-  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.6.9。本地 MiniMax H3 出片。
+  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.7.0。本地 MiniMax H3 出片。
   丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图（场景四查 + 道具卡）→ 拆分镜（直出 v3 JSON）→
   前端机检 → 提交 ComfyUI 出片 → 后端抽帧质检。
   用于：Winly Drama / 出片 / 跑片 / 一条龙 / 丢小说进去 / 拆分镜 / 写剧本 / 改编成片 /
@@ -17,7 +17,7 @@ description: |
   景别变化 / 段内推近 / 画框裁到哪 / 切镜裸代词 / 光照冲突 / 画面里出现招牌文字 /
   资产图 / 人物卡 / 场景卡 / 道具卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.6.9
+version: 2.7.0
 agent_created: true
 ---
 
@@ -72,7 +72,23 @@ P0 立项锁  →  P1 剧本  →  P2 资产  →  P3 分镜  →  P4 前端校�
 | **素材来源** | ① 原创 ② 改编（有原著）③ 对标爆款 ④ 热点速成 | 停下问 |
 | **画幅** | 16:9 横屏 / 9:16 竖屏 / 21:9 宽幕 | 停下问 |
 | **段缝** | ① 末帧承接 ② 换机位硬切 ③ 空镜过渡 ④ 技巧转场 | 多段任务必问 |
-| **画风** | 写实 / 2.5D / 3D CG / 国漫 等 | 停下问 |
+| **画风** | **3D 国漫（仿三维国风动画，默认）** / 写实 / 2.5D | 停下问；**赛璐璐·二维国漫已弃用，不许再选** |
+
+### 画风锁：3D 国漫这一套（V2.7.0 · 赛璐璐已弃用）
+
+**默认画风 = 3D 国漫（仿三维国风动画）**，参照《万妖图录》那类当红三维国漫的质感：整体是三维实体、有体积与厚度，不是画出来的。
+
+资产图与分镜提示词里必须落这几句（`gen_asset.py` 已把 `style: 3d_guoman` 的尾句自动接在每条 prompt 后面，分镜正文自己也要按这个口径写）：
+
+- `fully three-dimensional volume`：三维实体、有厚度、有转折
+- `physically based materials` / `subsurface-scattering skin with fine pores`：皮肤次表面散射、有毛孔、有轻微瑕疵，不是平涂
+- `fabric with visible weave and thread` / `hair as thin three-dimensional strands`：布料有织纹、头发是一根根三维发丝，不是色块
+- `cinematic depth of field` / `volumetric light` / `soft global illumination and real contact shadows`：电影级景深、体积光、接触阴影，人和物真的踩在地上、坐在椅上
+- 明确写反向约束句：`not a drawing, no cel shading, no ink outline, no flat colour blocks`
+
+**禁用词**（写了就回到二维）：`cel shading`、`cel-shaded`、`anime`、`manga`、`line art`、`ink outline`、`flat colour`、`poster colour`、`screentone`、`chibi`。
+
+**为什么不能靠 negative 字段**：H3 生图的负向分支被 `ConditioningZeroOut` 清零，`negative` 写了等于没写。画风只能靠正向尾句钉住——旧版 `DEFAULT_NEG` 里那串 `cartoon, anime, cgi, 3d render` 已经把片子钉在二维，这是 EP01 出成赛璐璐的直接原因（V2.7.0 已删掉 `3d render`、按画风分档）。
 
 **模型不用问**——本 skill 只有 MiniMax H3 一条路，这是设备决定的，不是偏好。
 
@@ -314,7 +330,7 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 | 切镜 | JSON 里写 `cuts` 字段（见下节），渲染成 `[Shot 2] At 00:03.750, the shot cuts to` | `At about 1 second`、给 `[Shot 1]` 加时间、在 `desc` 里手写 `[Shot 1]` |
 | 声音 | 1–4 句具体声源 | `Room tone.` 一句话交差 |
 | 配乐 | 配器+速度+力度，或 `N/A` | tense / sad / 紧张 / 悲伤 |
-| 长度 | 7.29 秒段 **146–510 词** | 低于下限（模型自己填内容补空） |
+| 长度 | 7.29 秒段 **146–450 词（450 是硬上限，超了 `F-14` 直接违规）** | 低于下限模型自己补空；超上限模型必 rush、动作被抹平 |
 
 **一段一个主要动作。** 写第二个动作等于两个都不做。
 
@@ -454,6 +470,16 @@ V2.5.0 另加 `P-06` / `P-07` / `B-05` / `W-15` / `W-16`，见下面「变化向
 `F-13` 只量正文（`desc` + 全部 `cuts[].desc`），阈值同官方密度：`200 × 秒数 / 10`（7.292 秒 = 145 词）。低于下限报提示，文案直指后果：**过短模型会自己补空——转脸、添手、加人**。
 
 补法不是加句子数（会撞 `W_BEAT_DENSE`），是往既有句子里加**可见细节**：光从哪来、谁在哪、手在哪、身上有什么、镜头与主体相对什么。
+
+### 提示词预算铁律 `F-14`（V2.7.0 · 用户拍板的硬线）
+
+**正文（`desc` + 全部 `cuts[].desc`，去掉标签后计数）每 7.292 秒不得超过 450 词，超了直接报 ERROR，不许提交。**
+
+- 折算口径：`450 × 秒数 / 7.292`，`validate_storyboard.py` 按段算，不是整份平均
+- 为什么是硬线不是提示：EP01 重做时 22 段里有 14 段落在 550–700 词，官方 `W_REF_LENGTH` 只给警告照样提交，成片里演员动作被抹成平均运动、手部与持物细节最先丢——这正是穿模与「糊一只大手」的温床
+- 压字数的手法（按优先级）：① 删同义堆叠（`very/softly/gently` 这类副词与重复形容）② 一个镜头只留一个主要动作，第二个动作拆到下一段 ③ 把三次重复的锚句收成一次，但**不许删接触句与前后遮挡** ④ 最后才动可见细节，且优先保留「手在哪」「谁在前」两类
+- 下限 `F-13`（145 词）与上限 `F-14`（450 词）同时成立，区间就是 **146–450 词**
+- 官方 `mk_prompt --check` 的 `W_REF_LENGTH`（145–510）从此只当第二道参考，**本 skill 以 450 为准**
 
 ### 视觉三条：光照冲突 / 画面内文字 / 切镜过量（V2.5.0 · 出处 Seedance「What to avoid」）
 
@@ -1122,6 +1148,7 @@ git -C $S push
 
 | 版本 | 改了什么 |
 |---|---|
+| 2.7.0 | 两条用户拍板的规矩落地（2026-12-11）：① **提示词预算铁律 `F-14`**——正文每 7.292 秒硬上限 450 词，`validate_storyboard.py` 新增 ERROR 级检查，超一条即不通过；起因 EP01 二十二段里十四段 550–700 词，只报 `W_REF_LENGTH` 警告照样出片，成片动作被抹平、手部与持物细节最先丢。② **画风改锁 3D 国漫（仿三维国风动画）**，赛璐璐·二维国漫标记弃用；P0 画风选项与禁用词表同步，`gen_asset.py` 新增 `STYLE_TAIL`/`STYLE_NEG` 与清单 `style` 字段（默认 `3d_guoman`），资产图自动接三维质感尾句（次表面皮肤、织纹布料、三维发丝、景深体积光、接触阴影），并删掉旧 `DEFAULT_NEG` 里的 `3d render`/`cgi`。③ 顺手修两个默认项：`unet` 反斜杠改正斜杠（旧值必 HTTP 400）、`device_clip` 默认 `cuda:0`（`cuda:1` 跨卡搬运会 `cudaErrorIllegalAddress` 崩实例）。 |
 | 2.6.9 | 把官方 `h3-prompt-writing` 与 T8 提示词库并进本 skill（2026-12-10）：① 新增 `references/H3接触与几何约束条例-v2.2.md`——接触句六要素（部位/承物面/方向/力与惯性/相对位置/可见后果）、参考槽职责分层（`<Subject>` 与 `<Picture>` 不许混）、道具参考图禁带手、结尾约束六类白名单、机位安全区；② 官方原文 `references/official/base-en.txt`+`ref-en.txt` 入库；③ `validate_storyboard.py` 新增 `W-19` 接触机检（正反例已回归）；④ 红线三扩四；⑤ 挂接 T8 机制库 282 例。起因是 EP01-P1 八段四处穿模：左手消失、吉他穿学生胸口、握琴颈手断开、手臂插琴身、指板末端断弦 |
 | 2.6.8 | 把 buqi 最终口径固化进工作流文件本身，不再只靠 `run_ep.py` 运行时换头：`402` 改 `MiniMaxH3SPUNETLoader`（ref2va pruned int8 / world_size=2）、新增 `405 LoraLoaderModelOnly`（turbo 4step / 1.0）与 `406 BasicScheduler`（beta×3）→ `312.sigmas`，删 `403 HyperFlowSigmas`、`312.model` 与 `400.model` 改从 `405` 取，`135` 换 Sol int8 VAE、`344 cache_mode=Off`、`142` 钉 `cuda:0`。指纹 `3e03410b` → `cf205953`，旧图存为 `-hyperflow备份.json`；模板契约表与 `class_types` 同步。固化后 1 段冒烟 62.2 s（402 4.32 / 312 46.34 / 344 2.46 / 191 1.04），T1–T3、T5–T7 过，T4 因单段音频稀而不过（非回退）。同时把分组批量解码的第三方改动落成 `patches/h3-decode-cache-stack.patch` + `patches/README.md` |
 | 2.6.7 | 解码侧再提速：打开 Continuum 自带的 `H3_DECODE_UNLOAD`（解码前把常驻权重请出显存，0.05 s，纯赚）与 `H3_DECODE_STACK`（按 latent 长度分组批量解码）。8 段真片阶梯：372.69 → 357.8 → **285.4 s**，344 解码 118.52 → 95.37 → **19.24 s**，每 1 秒视频 6.39 → 4.89 s；分组批量后 0.0127 s/帧已追平 2 段基准。修掉原 stack 实现的 padding 重分组错误（它按最长 latent 补齐、返回 1672 单帧行，装配器报 `decoded chunk counts do not match assembly_plan`），改为同长成组、按 `总帧数//段数` 切回。8 段成片 1400 帧、175.00 帧/段，T1–T8 全过（响度那次靠 +1.2 dB 补回 −14.52 LUFS） |

@@ -1,30 +1,27 @@
 {
   "_note": "资产图清单模板。复制到 <作品根>\\剧本\\assets.json，改 assets 数组即可。",
+  "style": "3d_guoman",
+  "_画风_说明": "画风锁：3d_guoman = 3D 国漫（仿三维国风动画，默认，已弃用赛璐璐）；photoreal = 写实影视。gen_asset.py 会按这个值给每条 prompt 自动接画风尾句。",
   "out_dir": "资产卡\\_refs",
-
   "defaults": {
     "w": 2048,
     "h": 2048,
     "_尺寸_说明": "角色卡 2048×2048 方图；场景空镜 2048×1152。可按项覆盖。",
-
     "steps": 6,
     "cfg": 1.0,
     "seed": 44,
     "sampler": "euler",
     "scheduler": "simple",
     "denoise": 1.0,
-
-    "unet": "minimax\\minimax_h3_image_pruned-Q8_0.gguf",
+    "unet": "minimax/minimax_h3_image_pruned-Q8_0.gguf",
     "clip": "qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors",
     "clip_type": "minimax",
     "vae": "minimax_h3_image_vae_fp16.safetensors",
     "device_unet": "cuda:0",
-    "device_clip": "cuda:1",
-
-    "negative_说明": "H3 生图里负向分支被 ConditioningZeroOut 清零，等于没有负向提示词。这个字段留着只是兼容旧清单，不要指望它排除东西。要排除什么，去写 must_not_have 由 check_scene.py 把关。",
-    "negative": "cartoon, anime, cgi, 3d render, plastic skin, airbrushed, over-smoothed, beautified, different faces, inconsistent identity, deformed hands, extra fingers, missing fingers, text, labels, watermark, logo"
+    "device_clip": "cuda:0",
+    "negative_说明": "H3 生图里负向分支被 ConditioningZeroOut 清零，等于没有负向提示词。画风不靠这里，靠 prompts 尾句（见 style 字段）。要排除什么，去写 must_not_have 由 check_scene.py 把关。",
+    "negative": "cel shading, flat shading, 2d anime, manga line art, ink outline, thick black contour, poster flat color, screentone, chibi proportions, plastic skin, airbrushed, over-smoothed, beautified, different faces, inconsistent identity, deformed hands, extra fingers, missing fingers, text, labels, watermark, logo"
   },
-
   "assets": [
     {
       "key": "C01",
@@ -38,7 +35,6 @@
       "file": "S01-琴行-H3.png",
       "w": 2048,
       "h": 1152,
-
       "_场景四查_说明": "kind=scene 必须写全 place / view / must_have / must_not_have，少一项 check_scene.py 就报错。must_not_have 是这个空间的免疫清单：把上一场、街景、店面、招牌、卷闸这些「这地方不该有」的东西全列进来，正向提示词里出现任何一个都会被拦。",
       "place": "a small guitar teaching room inside a neighbourhood music school, interior only",
       "view": "interior",
@@ -65,9 +61,7 @@
         "retail shelf",
         "cashier counter"
       ],
-
       "prompt": "Empty scene plate, no people. Interior of a small guitar teaching room in a Chinese southern city, 2020s, camera at seated eye level looking across the room toward one wall. A tall window lets in soft late-afternoon light and lays a bright patch across bare floor tiles. The walls are pale mint-green, plain and unmarked, with one hand-drawn children's poster taped up on them. An old wooden stool with a pale polished seat stands beside a black metal music stand holding an open sheet music. Floor tiles are bare and swept clean. Everything is indoors, wall meeting floor and ceiling, a closed room that ends at the far wall. Only the one poster hangs on the walls; every other surface stays bare. Photorealistic cinematic still, natural film grain, lived-in and slightly worn.",
-
       "_反打卡_说明": "单张母版只能拍到一面墙。凡剧本有推门进出、或段内要 180° 反打，就必须垫母版补一张反打盲区母版（160°~180°，守原焦段与逆光方向）。不需要反打就整个删掉。",
       "reverse": {
         "file": "S01-琴行-反打.png",
@@ -80,7 +74,6 @@
       "file": "P01-木吉他.png",
       "w": 2048,
       "h": 1152,
-
       "_道具单实例锁_说明": "kind=prop 必须写 file / prompt / state 三件。state 写 初始→中间→最终，无变化写 no state change。一张卡只对一件东西，不许两件道具共用一张图——共用就会被生成两个实例（桌上一个、手里一个）。道具图必须纯静物：不许有人、手、手持、剪影。",
       "state": "no state change",
       "prompt": "A single acoustic guitar standing upright, full body in frame, centered on a flat neutral matte grey background at 45 degrees. Natural spruce top with fine grain lines, rosewood fingerboard, six steel strings, three tuning pegs on the upper side of the headstock, a thin polish-worn patch on the body between the strings from years of playing. Slight edge wear on the body rim, a small scratch on the lower bout. Photorealistic product still, soft even light from above, no harsh shadow."
