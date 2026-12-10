@@ -2,6 +2,23 @@
   "_note": "作品配置模板。复制一份改名，按注释改值。除 _note 外全部字段会被 run_ep.py 读取。",
   "engine": "B",
 
+  "backend": "hyperflow",
+  "_backend_说明": "出片后端（2.6.0）。hyperflow=原口径整模型（402 HyperFlowLoader + 403 HyperFlowSigmas）；buqi=双卡 Ulysses SP + 3 步蒸馏 LoRA（402 MiniMaxH3SPUNETLoader + 405 LoraLoaderModelOnly + 406 BasicScheduler）。命令行 --backend 可临时覆盖。选 buqi 时 ComfyUI 必须用 scripts/start_sp_fp16vae.sh 起（带 --fp16-vae）。",
+  "unet": "minimax_h3_ref2va_pruned_int8_convrot.safetensors",
+  "lora": "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_resized_avg_rank_21_bf16.safetensors",
+  "lora_strength": 1.0,
+  "world_size": 2,
+  "weight_dtype": "default",
+  "_buqi_说明": "只有 backend=buqi 才读这几项。unet/lora 名要与 ComfyUI 的 models 目录里一致；world_size 必须整除 56 头（1/2/4/7/8）；换 unet 必须重启 ComfyUI（SP 组按 world_size+unet+dtype+devices 锁定）。",
+
+  "video_vae": "minimax_h3_sol_vae_int8_convrot.safetensors",
+  "_video_vae_说明": "视频 VAE 文件（2.6.5 / 2.6.6）。默认 Sol-H3-VAE 蒸馏解码器（ComfyUI 0.43.1+ 核心可直读）：2×10 s 解码 6.58 s、8 段 118.5 s、整条 372.7 s，帧数仍 175/段且 T1–T8 全过。次选 minimax_h3_video_vae_int8_convrot.safetensors（2 段 14.91 s，需 0.36.0+）。留空则沿用工作流里 135 节点的 fp16（2 段 22.88 s）。三种均已实测可过质检。",
+
+  "audio_fix": true,
+  "_audio_说明": "出片后自动修音频（2.6.4）。先 ebur128 量积分响度，按 audio_target_lufs 补增益（钳 ±6 dB），再 alimiter 把真峰卡到 audio_peak_db（默认 -1.5，给 aac 重编码留回弹）。buqi 音轨模型自生成、8 段缝合后峰位叠加，实测真峰会到 +0.7 dBTP（红线 ≤ -1）；而固定扣 dB 又会把偏轻的片响度带出 -14±1 窗口，所以必须量着修。视频流不重编码，只换音频。需要 PATH 里有 ffmpeg 或设 WINLY_FFMPEG。",
+  "audio_target_lufs": -14.0,
+  "audio_peak_db": -1.5,
+
   "episode": "EP01",
   "scene": "P1 场景名",
 
