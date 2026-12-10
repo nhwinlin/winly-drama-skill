@@ -1,0 +1,68 @@
+--- a/ComfyUI-H3-Continuum/decode_cache/nodes.py
++++ b/ComfyUI-H3-Continuum/decode_cache/nodes.py
+@@ -163,7 +163,7 @@
+ 
+ 
+     def _stack_video(self, entries, vaes):
+-        """Decode every video chunk in one batched VAE call (T padded with last frame)."""
++        """Batch-decode video chunks in groups of equal latent length (no padding)."""
+         import os
+         import time
+         import torch
+@@ -180,28 +180,34 @@
+             if not torch.is_tensor(tensor):
+                 raise RuntimeError("stack decode expects raw latent tensors")
+             latents.append(tensor)
+-        longest = max(int(t.shape[2]) for t in latents)
+-        padded = []
+-        for tensor in latents:
+-            short = longest - int(tensor.shape[2])
+-            if short:
+-                tensor = torch.cat((tensor, tensor[:, :, -1:].expand(
+-                    tensor.shape[0], tensor.shape[1], short, tensor.shape[3], tensor.shape[4])), dim=2)
+-            padded.append(tensor)
+-        stack = torch.cat(padded, dim=0)
+-        began = time.perf_counter()
+-        images = execute(vae, {"samples": stack})
+-        elapsed = time.perf_counter() - began
+-        if not torch.is_tensor(images):
+-            raise RuntimeError("stack decode returned %s" % type(images).__name__)
+-        rows = list(images.split(1, dim=0))
+-        logging.getLogger("h3_decode_cache_helper").warning(
+-            "[STACK] %d chunks, T=%s, frames/row=%d, batch decode %.2fs",
+-            len(rows), [int(t.shape[2]) for t in latents], int(rows[0].shape[0]), elapsed)
+-        return [row.contiguous() for row in rows], [
+-            {"stream": "video", "entry": index, "status": "stack", "decode_s": round(elapsed, 2)}
+-            for index in range(len(rows))]
+-
++        groups = {}
++        for index, tensor in enumerate(latents):
++            groups.setdefault(int(tensor.shape[2]), []).append(index)
++        outputs = [None] * len(latents)
++        log = logging.getLogger("h3_decode_cache_helper")
++        total_s = 0.0
++        for length, indices in sorted(groups.items()):
++            stack = torch.cat([latents[i] for i in indices], dim=0)
++            began = time.perf_counter()
++            images = execute(vae, {"samples": stack})
++            elapsed = time.perf_counter() - began
++            total_s += elapsed
++            if not torch.is_tensor(images):
++                raise RuntimeError("stack decode returned %s" % type(images).__name__)
++            count = len(indices)
++            if int(images.shape[0]) % count:
++                raise RuntimeError("stack decode %s frames not divisible by %d chunks"
++                                   % (int(images.shape[0]), count))
++            rows = images.split(int(images.shape[0]) // count, dim=0)
++            for slot, index in enumerate(indices):
++                outputs[index] = rows[slot].contiguous()
++            log.warning("[STACK] T=%d chunks=%d frames/chunk=%d decode %.2fs",
++                        length, count, int(rows[0].shape[0]), elapsed)
++        log.warning("[STACK] done %d chunks in %.2fs", len(latents), total_s)
++        return outputs, [
++            {"stream": "video", "entry": index, "status": "stack",
++             "decode_s": round(total_s, 2)}
++            for index in range(len(latents))]
+ 
+     def decode(self, cache_mode, ram_budget_mb, disk_budget_gb, reset_token,
+                video_samples=None, video_vae=None, audio_samples=None, audio_vae=None):
