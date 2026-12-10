@@ -39,6 +39,20 @@ SRC = os.path.dirname(HERE)
 HOST = "http://127.0.0.1:8188"
 CF = os.environ.get("WINLY_COMFYUI") or r"D:\comfyui_V10.3_整合版（绘世）\ComfyUI"
 INPUT = os.path.join(CF, "input")
+
+
+def _which(name):
+    """按 PATH 找可执行（Windows 补 .exe）。找不到返回 None。"""
+    exe = name + (".exe" if os.name == "nt" else "")
+    for d in (os.environ.get("PATH") or "").split(os.pathsep):
+        if d and os.path.isfile(os.path.join(d, exe)):
+            return os.path.join(d, exe)
+    return None
+
+
+# V2.6.3：算力机跑 Linux，ffmpeg 从 PATH 取；Windows 老环境退回绘世自带
+FFMPEG = (os.environ.get("WINLY_FFMPEG") or _which("ffmpeg")
+          or os.path.join(CF, r".ext\Library\bin\ffmpeg.exe"))
 REFDIR = os.path.join(SRC, r"资产卡-doubao\_refs")
 SCRIPTS = os.path.join(SRC, r"剧本\原著版")
 LEDGER = os.path.join(SRC, "_台账", "runs")
@@ -268,6 +282,54 @@ def L(src, slot):
     return [str(src), slot]
 
 
+# ============================================================
+#  V2.6.0 出片后端：同一张 A/B 图，两种模型头
+# ============================================================
+# hyperflow（原口径）：402 HyperFlowLoader → 403 HyperFlowSigmas → 312
+# buqi（2026-12-10 深夜实测口径）：
+#   402 MiniMaxH3SPUNETLoader(world_size=2，双 3090 Ulysses SP)
+#   → 405 LoraLoaderModelOnly(3 步蒸馏 LoRA)
+#   → 406 BasicScheduler(beta / 139=euler / 3 步) → 312.sigmas
+# 实测：736×416、3 步、344 cache_mode=Off、启动带 --fp16-vae，
+#       20 s 片 2×10 s = 80.24 s（4.01 秒/秒视频）。分段口径定死 10 秒一段。
+BUQI_UNET = "minimax_h3_ref2va_pruned_int8_convrot.safetensors"
+BUQI_LORA = "minimax_h3_ref2v_turbo_4step_v0.1_comfyui_resized_avg_rank_21_bf16.safetensors"
+
+
+def backend_name(cfg):
+    return str(cfg.get("backend") or "hyperflow").lower()
+
+
+def model_head(cfg, N):
+    """按 backend 产出（节点字典, 模型连线, sigmas 连线），下游一律用连线不写死 402。"""
+    if backend_name(cfg) in ("buqi", "sp", "buqi-sp"):
+        nodes = {
+            "402": {"class_type": "MiniMaxH3SPUNETLoader", "inputs": {
+                "unet_name": cfg.get("unet") or BUQI_UNET,
+                "weight_dtype": cfg.get("weight_dtype") or "default",
+                "world_size": int(cfg.get("world_size") or 2),
+                "devices": cfg.get("devices") or "auto"}},
+            "405": {"class_type": "LoraLoaderModelOnly", "inputs": {
+                "model": L(402, 0),
+                "lora_name": cfg.get("lora") or BUQI_LORA,
+                "strength_model": float(cfg.get("lora_strength") or 1.0)}},
+            "406": {"class_type": "BasicScheduler", "inputs": {
+                "model": L(405, 0),
+                "scheduler": cfg.get("scheduler") or "beta",
+                "steps": int(cfg.get("steps") or 3),
+                "denoise": 1.0}},
+        }
+        return nodes, L(405, 0), L(406, 0)
+    nodes = {
+        "402": {"class_type": "HyperFlowLoader", "inputs": {
+            "unet_name": N[402]["widgets_values"][0],
+            "weights_in": N[402]["widgets_values"][1]}},
+        "403": {"class_type": "HyperFlowSigmas", "inputs": {
+            "model": L(402, 0), "steps": int(N[403]["widgets_values"][0])}},
+    }
+    return nodes, L(402, 0), L(403, 0)
+
+
 def build_api(wf, doc, texts, refs, cfg):
     N = {n["id"]: n for n in wf["nodes"]}
     run_name = cfg["run_name"]
@@ -345,28 +407,27 @@ def build_api(wf, doc, texts, refs, cfg):
                                 "inputs": {"image": N[nid]["widgets_values"][0]}}
             in348["reference_r%d_chunks" % slot] = "off"
 
-    prompt["135"] = {"class_type": "VAELoader", "inputs": {"vae_name": N[135]["widgets_values"][0]}}
+    video_vae = cfg.get("video_vae") or N[135]["widgets_values"][0]
+    prompt["135"] = {"class_type": "VAELoader", "inputs": {"vae_name": video_vae}}
     prompt["136"] = {"class_type": "VAELoader", "inputs": {"vae_name": N[136]["widgets_values"][0]}}
     prompt["139"] = {"class_type": "KSamplerSelect", "inputs": {"sampler_name": N[139]["widgets_values"][0]}}
     prompt["142"] = {"class_type": "CLIPLoaderMultiGPU", "inputs": {
         "clip_name": N[142]["widgets_values"][0], "type": N[142]["widgets_values"][1],
         "device": N[142]["widgets_values"][2]}}
-    prompt["402"] = {"class_type": "HyperFlowLoader", "inputs": {
-        "unet_name": N[402]["widgets_values"][0], "weights_in": N[402]["widgets_values"][1]}}
-    prompt["403"] = {"class_type": "HyperFlowSigmas", "inputs": {
-        "model": L(402, 0), "steps": int(N[403]["widgets_values"][0])}}
+    head, mlink, slink = model_head(cfg, N)
+    prompt.update(head)
 
     prompt["348"] = {"class_type": "H3ContinuumReferenceImagesV39", "inputs": in348}
     prompt["400"] = {"class_type": "MiniMaxH3Director", "inputs": dict(s400, **{
-        "model": L(402, 0), "video_vae": L(135, 0), "audio_vae": L(136, 0), "clip": L(142, 0)})}
+        "model": mlink, "video_vae": L(135, 0), "audio_vae": L(136, 0), "clip": L(142, 0)})}
     prompt["401"] = {"class_type": "H3DirectorBridge", "inputs": {
         "director_node_id": "400", "passthrough": "",
         "include_global_on_first_chunk": True, "fallback_to_single_chunk": True}}
 
     in312 = dict(s312)
     in312.update({
-        "model": L(402, 0), "clip": L(142, 0), "video_vae": L(135, 0),
-        "sampler": L(139, 0), "sigmas": L(403, 0), "sequence_prompt": L(401, 0),
+        "model": mlink, "clip": L(142, 0), "video_vae": L(135, 0),
+        "sampler": L(139, 0), "sigmas": slink, "sequence_prompt": L(401, 0),
         "reference_images": L(348, 0)})
     prompt["312"] = {"class_type": "H3ContinuumSamplerV39", "inputs": in312}
 
@@ -475,13 +536,15 @@ def build_api_b(wf, doc, texts, refs, cfg):
     seed = int(cfg["seed"]) if cfg.get("seed") is not None else int(time.time()) % (2 ** 31)
     seg_sec = float(doc["shots"][0]["seconds"])
 
+    head, mlink, slink = model_head(cfg, N)
+
     inputs = {
         # 连线槽
-        "模型": L(402, 0),
+        "模型": mlink,
         "文本编码器": L(142, 0),
         "视频VAE": L(135, 0),
         "音频VAE": L(136, 0),
-        "一采自定义Sigmas": L(403, 0),
+        "一采自定义Sigmas": slink,
         # widget
         "宽高比": cfg.get("aspect") or "16:9",
         "百万像素": float(cfg.get("mp") or 0.3),
@@ -516,16 +579,13 @@ def build_api_b(wf, doc, texts, refs, cfg):
 
     prompt = {
         nid: {"class_type": "H3SeamlessChainSampler", "inputs": inputs},
-        "135": {"class_type": "VAELoader", "inputs": {"vae_name": N[135]["widgets_values"][0]}},
+        "135": {"class_type": "VAELoader", "inputs": {"vae_name": cfg.get("video_vae") or N[135]["widgets_values"][0]}},
         "136": {"class_type": "VAELoader", "inputs": {"vae_name": N[136]["widgets_values"][0]}},
         "142": {"class_type": "CLIPLoaderMultiGPU", "inputs": {
             "clip_name": N[142]["widgets_values"][0], "type": N[142]["widgets_values"][1],
             "device": N[142]["widgets_values"][2]}},
-        "402": {"class_type": "HyperFlowLoader", "inputs": {
-            "unet_name": N[402]["widgets_values"][0], "weights_in": N[402]["widgets_values"][1]}},
-        "403": {"class_type": "HyperFlowSigmas", "inputs": {
-            "model": L(402, 0), "steps": int(cfg.get("steps") or 4)}},
     }
+    prompt.update(head)
 
     # 输出链：B 采样器 output_node=False（输出 IMAGE/AUDIO/STRING/INT），
     # 不接 SaveVideo 会被 ComfyUI 以 prompt_no_outputs 拒收。
@@ -548,6 +608,11 @@ def fix_devices(prompt):
     只起 GPU0 一个实例时，ComfyUI 只暴露 ['cpu','cuda:0']，提交直接
     HTTP 400 value_not_in_list，一段都不出。工作流文件受指纹锁保护，不能改源文件，
     只能在提交前改内存里的 prompt。
+
+    双卡 SP 实例（V2.6.1）下 cuda:0 / cuda:1 都合法，但 142 落 cuda:1 会把 14.9GB
+    的文本编码器 staged 在 cuda:1，再靠 CPU-staging DLPack 搬回 cuda:0，
+    实测 8 段整跑直接 cudaErrorIllegalAddress 把实例打死（2026-12-10 两次崩溃）。
+    所以文本编码器一律钉在 cuda:0（与 bench 口径一致），WINLY_CLIP_DEVICE 可覆盖。
     """
     try:
         info = json.load(urllib.request.urlopen(HOST + "/object_info/CLIPLoaderMultiGPU", timeout=30))
@@ -563,14 +628,78 @@ def fix_devices(prompt):
     if not allowed:
         return
     fallback = next((x for x in allowed if str(x).startswith("cuda")), allowed[0])
+    force_clip = os.environ.get("WINLY_CLIP_DEVICE") or "cuda:0"
     fixed = []
     for nid, node in prompt.items():
         ins = node.get("inputs") or {}
+        if (node.get("class_type") == "CLIPLoaderMultiGPU"
+                and force_clip in allowed and ins.get("device") != force_clip):
+            fixed.append("%s#%s:%s→%s(强制)" % (node.get("class_type"), nid, ins.get("device"), force_clip))
+            ins["device"] = force_clip
+            continue
         if "device" in ins and ins["device"] not in allowed:
             fixed.append("%s#%s:%s→%s" % (node.get("class_type"), nid, ins["device"], fallback))
             ins["device"] = fallback
     if fixed:
-        print("     设备回退（本实例只看得见 %s）：%s" % (allowed, "，".join(fixed)))
+        print("     设备锁定（本实例看得见 %s）：%s" % (allowed, "，".join(fixed)))
+
+
+def _measure_audio(v):
+    """ebur128 量整条片的积分响度与真峰，返回 (I, TPK)，量不到给 None。"""
+    p = subprocess.run([FFMPEG, "-hide_banner", "-nostats", "-i", v,
+                        "-af", "ebur128=peak=true", "-f", "null", "-"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    i_val = tp_val = None
+    for line in (p.stderr or "").splitlines():
+        s = line.strip()
+        if s.startswith("I:") and "LUFS" in s:
+            try:
+                i_val = float(s.split()[1])
+            except (IndexError, ValueError):
+                pass
+        elif s.startswith("Peak:") and "dBFS" in s:
+            try:
+                tp_val = float(s.split()[1])
+            except (IndexError, ValueError):
+                pass
+    return i_val, tp_val
+
+
+def limit_peak(v, cfg):
+    """响度对齐 + 真峰卡线，视频流 copy 不重编码。
+
+    V2.6.3 只做固定 −2 dB 限峰，实测能压住峰（+0.71 → −1.52 dBTP），但遇到原本
+    偏轻的片会连响度一起带出窗口：2026-12-10 那轮 8 段片 raw I=−14.9，限完变
+    −15.21 LUFS，T4（−14±1）反而挂。V2.6.4 改成先量后修：ebur128 量积分响度，
+    按 `audio_target_lufs`（默认 −14）补齐增益（钳在 ±6 dB），再 alimiter 把真峰
+    卡到 `audio_peak_db`（默认 −1.5，给 aac 重编码留 0.5 dB 回弹）。设
+    `audio_fix: false` 可整段关掉。
+    """
+    if not cfg.get("audio_fix", True):
+        return v
+    if not os.path.exists(FFMPEG):
+        print("\n! 没找到 ffmpeg（%s），跳过音频修正 —— T4/T5 可能不过" % FFMPEG)
+        return v
+    target = float(cfg.get("audio_target_lufs", -14.0))
+    peak_db = float(cfg.get("audio_peak_db", -1.5))
+    i_val, tp_val = _measure_audio(v)
+    if i_val is None:
+        print("\n! 量不到响度，跳过音频修正（T4/T5 需人工看）")
+        return v
+    gain = max(-6.0, min(6.0, target - i_val))
+    limit = 10 ** (peak_db / 20.0)
+    out = os.path.splitext(v)[0] + "__tp.mp4"
+    print("\n音频修正 实测 I=%.2f LUFS 真峰=%.1f dBTP → 增益%+.2f dB + 限峰%.1f dB → %s"
+          % (i_val, tp_val if tp_val is not None else 0.0, gain, peak_db,
+             os.path.basename(out)))
+    p = subprocess.run([FFMPEG, "-y", "-i", v, "-c:v", "copy",
+                        "-af", "volume=%.2fdB,alimiter=limit=%.4f:level=disabled" % (gain, limit),
+                        "-c:a", "aac", "-b:a", "192k", out],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if p.returncode != 0 or not os.path.exists(out):
+        print("! 音频修正失败，保留原片：%s" % (p.stderr or "")[-300:])
+        return v
+    return out
 
 
 def post(path, obj):
@@ -623,6 +752,9 @@ def main():
     ap.add_argument("--resume", action="store_true",
                     help="复用配置里的 project_dir 存档目录（断点续跑 / 只补末段）。"
                          "默认每次用 <project_dir>_<时间戳> 的独立目录，避免采样器拿旧分段拼一遍还报 success")
+    ap.add_argument("--backend", default="", choices=("", "hyperflow", "buqi"),
+                    help="出片后端：hyperflow=原口径整模型；buqi=双卡 Ulysses SP + 3 步蒸馏 LoRA"
+                         "（736×416 / cache Off / --fp16-vae，20 s 片 80.24 s）。不填则读配置 backend")
     a = ap.parse_args()
 
     if not os.path.exists(a.config):
@@ -630,6 +762,8 @@ def main():
         sys.exit(2)
     cfg = json.load(io.open(a.config, encoding="utf-8"))
     cfg["_path"] = a.config
+    if a.backend:
+        cfg["backend"] = a.backend
 
     root = (a.project or cfg.get("project_root")
             or os.environ.get("WINLY_PROJECT") or os.path.dirname(HERE))
@@ -670,6 +804,13 @@ def main():
     print("     画幅 %d×%d　预设 %s" % (cfg.get("width") or 736, cfg.get("height") or 416,
                                        cfg.get("preset") or "Draft"))
     print("     参考图 %s" % [r.get("as") for r in (cfg.get("refs") or [])])
+    if backend_name(cfg) != "hyperflow":
+        print("     出片后端 buqi · 双卡 SP(world_size=%d) + LoRA %s · %s×%d 步 · cache Off · 需 --fp16-vae"
+              % (int(cfg.get("world_size") or 2),
+                 os.path.basename(cfg.get("lora") or BUQI_LORA)[:48],
+                 cfg.get("scheduler") or "beta", int(cfg.get("steps") or 3)))
+    else:
+        print("     出片后端 hyperflow · 整模型（原口径）")
     print("     工作流指纹 %s%s" % (actual_md5[:8], "（本次豁免）" if waived else ""))
     print("     存档目录 %s%s" % (cfg["project_dir"], "（--resume 复用）" if a.resume else "（本次独占，不复用旧分段）"))
 
@@ -738,12 +879,15 @@ def main():
     print("\n状态 %s" % status.get("status_str", "?"))
     outs = []
     for nid, o in (hist.get("outputs") or {}).items():
-        for v in (o.get("gifs") or []) + (o.get("videos") or []):
-            outs.append(v.get("filename") or v.get("subfolder", ""))
+        # SaveVideo 走的是 "images" 键（带 subfolder），gifs/videos 是别家节点的键
+        for key in ("images", "gifs", "videos"):
+            for v in (o.get(key) or []):
+                if isinstance(v, dict) and v.get("filename"):
+                    outs.append(v)
         for t in (o.get("text") or []):
             print("\n--- 节点 %s 报告 ---" % nid)
             print(str(t)[:3000])
-    print("产物 %s" % outs)
+    print("产物 %s" % [v["filename"] for v in outs])
 
     # B 采样器自己成片（output_node=False，IMAGE 输出只是单帧封面）：
     # 真成片在 output\h3_projects\<project_dir>\finals\final_*.mp4
@@ -784,10 +928,11 @@ def main():
                   "不带 --resume 重跑，让它用 <project_dir>_<时间戳> 的独立目录。")
             return 4
     else:
-        vids = [os.path.join(CF, "output", o) for o in outs if o]
+        vids = [os.path.join(CF, "output", v.get("subfolder") or "", v["filename"]) for v in outs]
         vids = [p for p in vids if os.path.exists(p) and p.endswith(".mp4")]
     if vids:
         v = max(vids, key=os.path.getmtime)
+        v = limit_peak(v, cfg)
         print("\n跑质检 %s" % os.path.basename(v))
         seams = []
         c = 0.0
