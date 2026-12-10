@@ -25,14 +25,32 @@ import subprocess
 
 sys.stdout.reconfigure(encoding="utf-8")
 
+def _which(name):
+    """按 PATH 找可执行（Windows 补 .exe）。找不到返回 None。"""
+    exe = name + (".exe" if os.name == "nt" else "")
+    for d in (os.environ.get("PATH") or "").split(os.pathsep):
+        if not d:
+            continue
+        p = os.path.join(d, exe)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+# 解析顺序：环境变量 → PATH → 绘世自带（Windows 老环境）→ 报错说清楚（V2.6.2）
 FFDIR = r"D:\comfyui_V10.3_整合版（绘世）\.ext\Library\bin"
-FFMPEG = os.path.join(FFDIR, "ffmpeg.exe")
-FFPROBE = os.path.join(FFDIR, "ffprobe.exe")
+FFMPEG = (os.environ.get("WINLY_FFMPEG") or _which("ffmpeg")
+          or os.path.join(FFDIR, "ffmpeg.exe"))
+FFPROBE = (os.environ.get("WINLY_FFPROBE") or _which("ffprobe")
+           or os.path.join(FFDIR, "ffprobe.exe"))
 if not os.path.exists(FFMPEG):
-    alt = r"D:\comfyui_V10.3_整合版（绘世）\python\ffmpeg.exe"
+    alt = os.environ.get("WINLY_FFMPEG") or r"D:\comfyui_V10.3_整合版（绘世）\python\ffmpeg.exe"
     if os.path.exists(alt):
         FFMPEG = alt
-        FFPROBE = os.path.join(os.path.dirname(alt), "ffprobe.exe")
+        FFPROBE = os.path.join(os.path.dirname(alt),
+                               "ffprobe" + (".exe" if os.name == "nt" else ""))
+if not os.path.exists(FFMPEG):
+    sys.exit("× 找不到 ffmpeg：设 WINLY_FFMPEG 指向它，或装 ffmpeg（Linux: sudo apt install ffmpeg）")
 
 FPS = 24.0
 COL_W = 384  # 每格宽度
