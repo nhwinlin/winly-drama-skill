@@ -398,6 +398,21 @@ STRONG_LIMB = [
 WEAK_LIMB = ["knuckle", "knuckles", "callus", "calluses", "wrist", "forearm",
              "fingertip", "fingertips"]
 
+# V2.6.9 接触词：写了这些才算把「手怎么碰着东西」写清楚（W-19 用）
+CONTACT_WORDS = [
+    "press", "presses", "pressing", "pressure", "rest", "rests", "resting", "hold", "holds",
+    "holding", "grip", "grips", "gripping", "grasp", "grasps", "grasping", "cup", "cups",
+    "cupping", "touch", "touches", "touching", "contact", "contacts", "against", "closed around",
+    "wrapped around", "flat across", "slides along", "braced", "leaning",
+    "按", "按住", "按着", "托", "托着", "握", "握住", "握着", "捏", "抵", "搭在", "贴着", "压在",
+]
+# 肢体部位：出现即意味着「人在这件东西旁边」
+HAND_PART = [
+    "hand", "hands", "finger", "fingers", "fingertip", "fingertips", "palm", "thumb", "thumbs",
+    "knuckle", "knuckles", "forearm", "wrist",
+    "手", "手指", "指尖", "指节", "掌", "拇指", "前臂",
+]
+
 SENT_SPLIT = re.compile(r"(?<=[.!?;])\s+")
 
 
@@ -595,6 +610,34 @@ AND_CHAIN = re.compile(r"\band\b", re.I)
 # W-17（单句 and 链）实测误报率太高：正常叙述里 and 连并列名词/形容词，
 # 一镜 4 句的稿子几乎每段都会中——这类密度问题已由 W_BEAT_DENSE 与 B-05 管，故不启用。
 AND_CHAIN = None
+
+
+def check_contact(doc, shots):
+    """W-19 持物镜头没写接触：手和东西同句、却没有接触词。
+
+    V2.6.9 依据《条例 v2.2》：模型只知道「该有手、该有琴」，会把两者各画完整再叠在一起
+    ——EP01-P1 的左手消失、吉他穿胸口、手臂插琴身、指板末端断弦，全是这一条缺的。
+    """
+    cards = prop_cards(doc)
+    for s in shots:
+        sid = s.get("id")
+        bodies = [("", s.get("desc") or "")]
+        for c in (s.get("cuts") or []):
+            bodies.append((" 切镜%ss" % c.get("after"), c.get("desc") or ""))
+        for where, body in bodies:
+            if not body:
+                continue
+            for sent in re.split(r"[.!?。！？\n]+", body):
+                low = sent.lower()
+                if not any(re.search(r"\b" + re.escape(w) + r"\b", low) for w in HAND_PART):
+                    continue
+                if not find_prop_mentions(sent, cards):
+                    continue
+                if any(w in low for w in CONTACT_WORDS):
+                    continue
+                add(WARN, "W-19", "段%s%s" % (sid, where),
+                    "手和道具出现在同一句，却没有接触词：%s…" % sent.strip()[:60],
+                    "补接触句六要素——部位（指节/掌根）＋承物面（构件）＋方向＋力＋相对位置（谁挡谁、最小间距）＋可见后果（如 press down on the fretboard, the neck passing in front of <Subject 2> (S2)'s chest at least a hand's width clear of it）")
 
 
 def check_v3_visual(doc, shots):
@@ -1179,6 +1222,7 @@ def main():
     check_handoff(doc, shots)
     if any("desc" in s for s in shots):
         check_props(doc, shots)
+        check_contact(doc, shots)
         check_v3_visual(doc, shots)
         check_ensemble(doc, shots)
         check_body_length(doc, shots)

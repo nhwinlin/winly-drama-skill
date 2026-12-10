@@ -1,7 +1,7 @@
 ---
 name: winly-drama
 description: |
-  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.6.8。本地 MiniMax H3 出片。
+  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.6.9。本地 MiniMax H3 出片。
   丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图（场景四查 + 道具卡）→ 拆分镜（直出 v3 JSON）→
   前端机检 → 提交 ComfyUI 出片 → 后端抽帧质检。
   用于：Winly Drama / 出片 / 跑片 / 一条龙 / 丢小说进去 / 拆分镜 / 写剧本 / 改编成片 /
@@ -12,10 +12,12 @@ description: |
   道具一致性 / 道具漂 / 手里东西换手 / 段间站位漂 / 反打盲区 / 那把吉他变了 / 物件变样 /
   剧本检查 / 剧本自相矛盾 / 台词串段 / 标称句数不对 / 画面左右 / 剧本↔分镜对不上 /
   学生消失 / 手印贴错人 / 特写装不下两个人 /
+  穿模 / 手穿进琴身 / 琴穿进人 / 手消失 / 指头合不拢 / 琴颈弦断 / 接触句 / 人和东西粘在一起 /
+  参考图带手 / 道具图里有一只手 / 六指 / 多几根手指 / 手和琴黏住 /
   景别变化 / 段内推近 / 画框裁到哪 / 切镜裸代词 / 光照冲突 / 画面里出现招牌文字 /
   资产图 / 人物卡 / 场景卡 / 道具卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.6.8
+version: 2.6.9
 agent_created: true
 ---
 
@@ -128,7 +130,11 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 
 **只读，不改，不抄。** 抄一份进来就成了两套口径，改一处忘一处，最后谁也不知道该信哪份。
 
-**路径不在时**（换了机器、别人拿走这个 skill）：降级用本 skill 内置的 `references\H3分镜与提示词约束条例-v2.md` 与 `-v2.1-Ref2VA六段式补充.md`。这两份是 H3 专属的硬约束，即使没有方法论库也能出片，只是分镜会平。
+**路径不在时**（换了机器、别人拿走这个 skill）：降级用本 skill 内置的 `references\H3分镜与提示词约束条例-v2.md`、`-v2.1-Ref2VA六段式补充.md` 与 `-v2.2-接触与几何.md`。这三份是 H3 专属的硬约束，即使没有方法论库也能出片，只是分镜会平。
+
+**提示词机制库（可选，V2.6.9 新增）**：`~/.doubao/agent_mode/workspace/.skill-libraries/t8-h3-prompt-library/`，282 个 H3/Seedance 可复用创意机制，`INDEX.md` 可按机制名检索。分镜卡壳、需要某种"手/道具/接触"的具体打法时去查，查到的是手法不是文案，别整段搬。接触类五个：`empty-hand-functional-object-materialization-payoff`、`hand-bounded-local-medium-window`、`reciprocal-touch-state-confirmation`、`owner-tool-detail-to-action`、`contact-proof-to-substrate-breach`。
+
+**官方 H3 提示词原文**：`references/official/base-en.txt`、`ref-en.txt`（MiniMax 官方仓库 `h3-prompt-writing`；本地安装版在 `~/.doubao/agent_mode/workspace/.user_skills/h3-prompt-writing/`）。本 skill 的 v2.1/v2.2 条例是中文摘要加落地细则，口径有争议时以原文为准。
 
 **`short-drama-director` 的新定位**：规则库，不再是入口。它的锁体系是给云端 Seedance 设计的（七段式、M0/M1/M2 不出图、件数上限 3），和本 skill 的"自己出图自己出片"是两套契约。**不要把两边的交付规则混着用。**
 
@@ -312,6 +318,29 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 
 **一段一个主要动作。** 写第二个动作等于两个都不做。
 
+### 接触与几何：持物镜头必须写接触句（V2.6.9 新增 · 出处 v2.2 条例 + 官方 ref-en）
+
+**为什么加**：EP01-P1 八段里四处穿模——8 s 老师左手消失、吉他从学生胸口穿过；12 s 握琴颈的手断开、琴体一道硬亮切线；40 s 手臂插进琴身；50 s 指板末端弦断。这四条都不是格式问题，是正文里**没有接触句**：模型只知道"该有手、该有琴"，就把两者各画完整再叠在一起。否定句治不了——写 `no clipping` 时重叠已经发生了。
+
+**六要素，缺一就穿**：① 部位（写到指节、掌根、前臂，不写"手"）② 承物面（东西的哪个构件）③ 方向 ④ 力与惯性 ⑤ **相对位置**（谁在前谁在后、最小间距）⑥ 可见后果（压弦几毫米、影子怎么变）。
+
+第 ⑤ 条是治"穿进别人身体"的唯一手段：**两个主体在同一画面里靠近，就必须显式写前后遮挡与最小间距**，不写模型默认重叠。可直接套的句式：
+
+```
+The fingertips of his left hand press down on the fretboard between the third and fifth fret, the neck passing in front of <Subject 2> (S2)'s chest at least a hand's width clear of it.
+```
+
+**四条硬规矩**：
+
+1. **一个槽一种职责**：`<Subject N>`（可复用、全程一致）与 `<Picture N>`（只当某一镜的构图锚）不许混用；道具卡走 `<Subject>` 时，`retention_analysis` 必须写 `no person or hand is transferred from this reference`。
+2. **道具参考图不许带手**。`check_scene.py` 只抓 prompt 里写的人手，抓不到图里画着的手——**图这一关必须人眼过一遍**。带手的道具图会被当成"道具的一部分"搬进每一段，再和真人的手打架。
+3. **结尾约束只留六类**：身份 / 几何 / 介质 / 接触 / 文案 / 连续性。禁数量锁（`two people only`、`nobody else`，会反向凑人数）与泛否定堆叠（`no weird hands`）。
+4. **机位安全区**：单接触点近特、胸口高度横越第三人、构件切在画框边——这三种机位不改就必穿（改法见条例第五节）。
+
+**机检**：`validate_storyboard.py` 已加 `W-19`——手和道具出现在同一句、却没有接触词，直接报警告并给出该补的句式。
+
+细则、六要素正例与 EP01-P1 四条事故逐条归因见 `{baseDir}/references/H3接触与几何约束条例-v2.2.md`；官方 H3 提示词原文在 `{baseDir}/references/official/`（`base-en.txt`、`ref-en.txt`），口径有争议以原文为准。
+
 ### 段内切镜（句子太密时唯一的正解）
 
 单镜超过 4 句会报 `W_BEAT_DENSE`。解法是在**同一段内**切镜，不是把一段拆成两个短段：
@@ -471,11 +500,12 @@ v4 稿跑到 57 秒成片，字面上一句没错，官方八项全绿，画面�
 
 **一条踩过的坑（V2.5.4 修）**：`S-06` 头一版只扫主镜 `desc`，漏了 `cuts[].desc`，于是「台词全在切镜上」的段落被数成 0 句，v8 段 4 就被错报成「剧本 2 句、分镜 0 句」。数台词必须把主镜与各切镜一起扫。
 
-### 三大红线
+### 四大红线
 
 1. **禁画面左右**——只许绝对方位与固定物锚。这是站位漂移的根因
 2. **禁景别词与焦段**——模型不认孤立术语，它只认身体裁切线。唯一的例外是 `cuts[].size`，因为那里是术语**和**裁切线一起下发（`mcu` → `a medium close-up cutting at chest height`）
 3. **禁裸否定句**——`nobody else`、`does not appear`、`without anyone` 全部反向凑数
+4. **禁无接触的持物镜头**（V2.6.9）——手和东西同框却不写接触点与相对位置，必重叠；见第六节「接触与几何」
 
 控人数不靠喊数量。靠两件事：**只描述在场主体的动作**，以及**不给不在场的人挂参考图**。
 
@@ -1092,6 +1122,7 @@ git -C $S push
 
 | 版本 | 改了什么 |
 |---|---|
+| 2.6.9 | 把官方 `h3-prompt-writing` 与 T8 提示词库并进本 skill（2026-12-10）：① 新增 `references/H3接触与几何约束条例-v2.2.md`——接触句六要素（部位/承物面/方向/力与惯性/相对位置/可见后果）、参考槽职责分层（`<Subject>` 与 `<Picture>` 不许混）、道具参考图禁带手、结尾约束六类白名单、机位安全区；② 官方原文 `references/official/base-en.txt`+`ref-en.txt` 入库；③ `validate_storyboard.py` 新增 `W-19` 接触机检（正反例已回归）；④ 红线三扩四；⑤ 挂接 T8 机制库 282 例。起因是 EP01-P1 八段四处穿模：左手消失、吉他穿学生胸口、握琴颈手断开、手臂插琴身、指板末端断弦 |
 | 2.6.8 | 把 buqi 最终口径固化进工作流文件本身，不再只靠 `run_ep.py` 运行时换头：`402` 改 `MiniMaxH3SPUNETLoader`（ref2va pruned int8 / world_size=2）、新增 `405 LoraLoaderModelOnly`（turbo 4step / 1.0）与 `406 BasicScheduler`（beta×3）→ `312.sigmas`，删 `403 HyperFlowSigmas`、`312.model` 与 `400.model` 改从 `405` 取，`135` 换 Sol int8 VAE、`344 cache_mode=Off`、`142` 钉 `cuda:0`。指纹 `3e03410b` → `cf205953`，旧图存为 `-hyperflow备份.json`；模板契约表与 `class_types` 同步。固化后 1 段冒烟 62.2 s（402 4.32 / 312 46.34 / 344 2.46 / 191 1.04），T1–T3、T5–T7 过，T4 因单段音频稀而不过（非回退）。同时把分组批量解码的第三方改动落成 `patches/h3-decode-cache-stack.patch` + `patches/README.md` |
 | 2.6.7 | 解码侧再提速：打开 Continuum 自带的 `H3_DECODE_UNLOAD`（解码前把常驻权重请出显存，0.05 s，纯赚）与 `H3_DECODE_STACK`（按 latent 长度分组批量解码）。8 段真片阶梯：372.69 → 357.8 → **285.4 s**，344 解码 118.52 → 95.37 → **19.24 s**，每 1 秒视频 6.39 → 4.89 s；分组批量后 0.0127 s/帧已追平 2 段基准。修掉原 stack 实现的 padding 重分组错误（它按最长 latent 补齐、返回 1672 单帧行，装配器报 `decoded chunk counts do not match assembly_plan`），改为同长成组、按 `总帧数//段数` 切回。8 段成片 1400 帧、175.00 帧/段，T1–T8 全过（响度那次靠 +1.2 dB 补回 −14.52 LUFS） |
 | 2.6.6 | 视频 VAE 再上 Sol-H3-VAE（蒸馏解码器）。配置项 `video_vae` 换成 `minimax_h3_sol_vae_int8_convrot.safetensors`，ComfyUI 0.43.1+ 核心直接支持普通 `VAELoader` 加载，帧数仍按 175/段 输出。实测：2×10 s 解码 14.91 → **6.58 s**（int8 的 2.3 倍），8 段解码 148.2 → **118.5 s**，整条 415.3 → **372.7 s**（每 1 秒视频 6.39 s），8 段真片 1400 帧 T1–T8 全过（−14.59 LUFS / −1.34 dBTP / 接缝 0.004–0.069）。同时记下一个负结果式观察：8 段每段解码 14.8 s 而 2 段只要 3.3 s/段，说明 8 段解码瓶颈在段间 VAE 换进换出（约 60 s），继续换解码器收益递减 |
