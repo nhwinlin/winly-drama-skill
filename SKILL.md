@@ -1,7 +1,7 @@
 ---
 name: winly-drama
 description: |
-  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.5.5。本地 MiniMax H3 出片。
+  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.6.7。本地 MiniMax H3 出片。
   丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图（场景四查 + 道具卡）→ 拆分镜（直出 v3 JSON）→
   前端机检 → 提交 ComfyUI 出片 → 后端抽帧质检。
   用于：Winly Drama / 出片 / 跑片 / 一条龙 / 丢小说进去 / 拆分镜 / 写剧本 / 改编成片 /
@@ -15,7 +15,7 @@ description: |
   景别变化 / 段内推近 / 画框裁到哪 / 切镜裸代词 / 光照冲突 / 画面里出现招牌文字 /
   资产图 / 人物卡 / 场景卡 / 道具卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.5.5
+version: 2.6.7
 agent_created: true
 ---
 
@@ -581,6 +581,55 @@ v4 稿跑到 57 秒成片，字面上一句没错，官方八项全绿，画面�
 
 **`run_ep.py` 是唯一出片通道。** 禁止自己写 curl、禁止自己搭图、禁止读别的 workflow。
 
+### 出片后端：hyperflow / buqi（V2.6.0）
+
+同一个 `run_ep.py`，A/B 引擎都不变，只换模型头。配置里写 `"backend": "buqi"`，或命令行 `--backend buqi` 临时覆盖。
+
+| 后端 | 模型头接线 | 步数 / 调度 | 适用 |
+|---|---|---|---|
+| `hyperflow`（默认，原口径） | `402 HyperFlowLoader` → `403 HyperFlowSigmas` | 由 403 的 widget 定（4 步） | 单卡、无蒸馏 LoRA 的环境 |
+| `buqi` | `402 MiniMaxH3SPUNETLoader`(world_size=2, devices=auto) → `405 LoraLoaderModelOnly` → `406 BasicScheduler` | beta / 3 步 | 双 3090 + NVLink，追出片速度 |
+
+`buqi` 口径（2026-12-10 深夜实测）：
+
+- 基座 `minimax_h3_ref2va_pruned_int8_convrot.safetensors`（int8 convrot，能吃双卡 SP + LoRA）
+- 蒸馏 LoRA `minimax_h3_ref2v_turbo_4step_v0.1_comfyui_resized_avg_rank_21_bf16.safetensors`，strength 1.0
+- 736×416、3 步、`344 cache_mode=Off`、ComfyUI 启动**必须带 `--fp16-vae`**（解码 26 s → 12.5 s / 240 帧，像素与 fp32 一致）
+- 分段口径**定死 10 秒一段**：20 s 片 2×10 s = 80.24 s（4.01 秒/秒视频）、30 s = 123.1 s、40 s = 162.1 s；切 5 秒一段反而每段多 7.6 s（每段重新 stage 20 GB 权重）
+- 节点分解（20 s 片）：`312` 采样 53.26 s、`344` 解码 23.0 s、`191` 出片 3.3 s
+- 首次接线冒烟（10 s 单段、真参考图）：`312` 41.27 s、`344` 13.82 s、`191` 1.37 s，整条 61.92 s，画面与参考主体一致
+
+**硬约束**：SP 组按 `(world_size, unet 名, weight_dtype, devices)` 锁定，**换 unet 必须重启 ComfyUI**；换 LoRA 不用重启。SP 卡死**切勿 `kill -9`**（会把消费卡 CUDA 上下文打成 locked，只能重启整机），用启动脚本里的优雅 `kill`。
+
+**双卡 SP 下也把 142 钉死在 cuda:0（V2.6.1 · 8 段整跑踩出来的）**
+
+双卡实例里 `cuda:0` / `cuda:1` 都在 device 列表里，工作流 widget 写的 `cuda:1` 能过校验，但文本编码器（`qwen3vl_32b_minimax_h3_nvfp4_awq`，14.9 GB）会 staged 在 `cuda:1`，再靠 CPU-staging DLPack 搬到 `cuda:0`：
+
+```
+[MultiGPU P2P] can_access_peer(1, 0) = False
+[MultiGPU DLPack] CPU-staging tensor from cuda:1 to cuda:0 (P2P unavailable)
+[ERROR] CUDA error: an illegal memory access was encountered
+terminate called after throwing an instance of 'c10::AcceleratorError'
+```
+
+ComfyUI 直接 abort（2026-12-10 连崩两次，都在采样前、日志里先刷一串 DLPack staging）。所以 `fix_devices()` 现在对 `CLIPLoaderMultiGPU` 走**强制锁定**：只要 `cuda:0` 在列表里就改过去，打印 `设备锁定（...）：CLIPLoaderMultiGPU#142:cuda:1→cuda:0(强制)`，需要换卡时用 `WINLY_CLIP_DEVICE` 覆盖。
+
+**8 段整跑实测（V2.6.1 · 58.33 s / 1400 帧 / 736×416）**
+
+| 节点 | 耗时 | 折算 |
+|---|---|---|
+| 402 SP 装模型 + 405 LoRA | 4.24 s | 一次性 |
+| 312 采样（8 段） | 246.5 s | 每段 30.8 s，合 **4.22 秒/秒视频**（基准 4.01） |
+| 344 解码 | 158.7 s | 每段 19.8 s（10 s 冒烟只要 13.8 s） |
+| 306 缝合 + 191 出片 | 2.66 + 7.96 s | 11.1 MB |
+| 整条 | **421 s（7:01）** | 合 7.2 秒/秒视频 |
+
+口径结论：**采样确实快 4 倍，整条链路约 2.7 倍**——长跑时解码按段串行、每段约多 6 s，是新的瓶颈。别拿 4.01 s/s 去报整片时长，报「每 10 秒段 ≈ 50 s」才对。
+
+**产物识别修正（V2.6.1）**：`SaveVideo` 的输出键是 `images`（带 `subfolder`，片子落在 `output\video\`），旧代码只扫 `gifs`/`videos`，跑完报「产物 []」，后面 `h3qc.py` 与语义核对表全被跳过。现改成三个键都收、按 `output\<subfolder>\<filename>` 拼真实路径。
+
+**配套环境**：ComfyUI 用仓库 `scripts/start_sp_fp16vae.sh` 起（内含 `NCCL_P2P_LEVEL=NVL`、`MINIMAX_SP_DEVICES=0,1` 等导出）。`--fp16-vae` 不在脚本里就等于白跑。
+
 ### 存档目录隔离与「新产」校验（V2.4.2 · 不许跳）
 
 **为什么加**：采样器看到 `<project_dir>` 存档里已有分段缓存（`finals\seg_*.mp4` 与根目录 `seg_*.pt` 两处）就直接复用，只重拼一条 final，还回 `status=success`。实测一次「整片重跑」只用 4 分 56 秒，`final_*.mp4` 的 mtime 是新的，分段还是上一轮 15:23–15:34 的旧文件——画面一个字没变，卷闸原地不动，照样报成功。
@@ -634,8 +683,7 @@ node_errors: {"142": value_not_in_list  device: 'cuda:1' not in ['cpu','cuda:0']
 
 工作流文件受指纹锁保护，**不许改源文件**，只能在内存里的 prompt 上改——`fix_devices` 就挂在 `build_api` / `build_api_b` 之后、落盘存档之前。
 
-双卡双实例并行时这段不触发（cuda:1 就在列表里），可以留着。
-
+双卡双实例并行（每实例单卡、各自 `--cuda-device`）时这段不会触发（cuda:1 不在列表里就回退）；但**双卡 SP 单实例**（buqi 后端）必须按上面 V2.6.1 的强制锁定走，cuda:1 合法却会把实例打崩，别被「校验过了」骗过去。
 
 ---
 
@@ -651,6 +699,125 @@ node_errors: {"142": value_not_in_list  device: 'cuda:1' not in ['cpu','cuda:0']
 ```
 
 再人工过四件事：**台词、身份、人数、手与道具结构**。
+
+### ffprobe 怎么定位（V2.6.2 · 算力机跑 Linux 才暴露）
+
+`h3qc.py` 与 `qc_semantic.py` 原来把 ffmpeg/ffprobe 写死成 `D:\comfyui_V10.3_整合版（绘世）\.ext\Library\bin\ffprobe.exe`，一到 Linux 算力机就是 `FileNotFoundError: ...ffprobe.exe`，质检当场崩，`run_ep.py` 又只是 `subprocess.run` 不检查返回码，于是「片子出来了」和「片子过了质检」被混成一件事。
+
+现在的解析顺序：`WINLY_FFPROBE` / `WINLY_FFMPEG` → `PATH` 里的 `ffprobe`/`ffmpeg` → 绘世自带老路径 → 都没有就明确退出并提示（`sudo apt install ffmpeg`）。算力机（Ubuntu）已装 ffmpeg 6.1.1，`/usr/bin/ffprobe` 直接被 PATH 命中，不用设环境变量。
+
+**8 段实跑质检结果（V2.6.2 · 58.33 s / 1400 帧）**
+
+| 项 | 结果 |
+|---|---|
+| T1 帧数 | 过，175.00 帧/段 |
+| T2 分辨率 | 过，736×416 |
+| T3 音轨 | 过，aac |
+| T4 响度 | 过，−14.33 LUFS（LRA 23.6） |
+| **T5 真峰** | **不过，0.71 dBTP（要求 ≤ −1）** |
+| T6/T7 黑帧/定格 | 过，0 段 |
+| T8 接缝 | 过，7 条全平滑（帧差 0.004–0.029，清晰度 0.94–1.16） |
+
+结论：画面侧全过，**唯一硬伤是音频真峰超标 1.7 dB**。buqi 后端出的音轨是模型自生成，8 段缝合后峰位叠加，不能直接交付。
+
+### 流程内限峰（V2.6.3 · 把 T5 这条硬伤关在流程里）
+
+先查了算力机 ComfyUI 全部 87 个音频相关节点（`/object_info` 按 audio/limit/loud/normal/gain/volume 过滤）：**没有真峰值限幅节点**。最接近的三个都不合用——`AudioAdjustVolume` 只有整体增益（压峰会削掉整条响度，T4 反而不过）、`VeedCleanAudioNode` 是降噪（strength/loudness 两个参数不动峰）、`ByteDanceSeedAudio15*` 会重新生成音轨。为一个限峰去装第三方自定义节点，等于给「导演台接管 + 双卡 SP」这条已经跑通的生产线再挂一个外部依赖。
+
+所以定在 **`run_ep.py` 内置自动限峰**：出片拿到产物后、跑质检前，用系统 ffmpeg 走 `alimiter`，视频流 `-c:v copy` 不重编码（58 s 片 1.7 s 完成），音频 `aac 192k`。配置项 `audio_limit_db`（默认 `-2.0`，设 `0` 关闭）。限峰后再进 `h3qc.py`，因此台账是对**交付件**的检查，不是对中间件的检查。
+
+**实测（58.33 s / 1400 帧 8 段片，同一素材两种限幅值）**
+
+| 限幅 | T4 响度 | T5 真峰 | 判断 |
+|---|---|---|---|
+| 原片 | −14.33 LUFS | **+0.71 dBTP** | 超标 1.71 dB |
+| `-1.5 dB`（0.841） | −14.66 LUFS | −1.03 dBTP | 过，但只余 0.03 dB |
+| `-2.0 dB`（0.794） | −14.88 LUFS | −1.52 dBTP | 过，余 0.52 dB ← **默认取这个** |
+
+为什么要多留 0.5 dB：限幅后要过一遍 aac 重编码，峰位会往上回弹（`-1.5 dB` 限幅实收 −1.03，回弹 0.47 dB）。`-2.0 dB` 是回弹后仍留半 dB 余量的最小值，响度只掉 0.55 LUFS，还在 −14±1 窗口内。
+
+限峰只削峰不改结构：视频流不重编码（画面与接缝零损失，T8 帧差仍是 0.004–0.029），音频限幅器 `level=disabled` 不做自动电平，不会把响度拉回 0 dB。
+
+### 固定限幅改成「先量后修」（V2.6.4 · 2.6.3 的 −2 dB 会踩 T4）
+
+V2.6.3 那一版是固定 −2 dB 限幅，当天晚上用真生产链路复跑 8 段时立刻暴露短板：**同一套参数，音轨响度会漂**。那一轮 raw 测出来 I=−14.9 LUFS，限完变 −15.21，T4（−14±1）直接挂；峰倒是压住了（−1.92 dBTP）。也就是说「固定扣 dB」同时在管两件互相打架的事——峰要压、响度要抬，扣多了响度掉出窗口，扣少了峰压不住。
+
+现改成 `limit_peak()` 里先量后修：
+
+1. `ffmpeg -af ebur128=peak=true` 量整条片的积分响度 I 与真峰 TPK；
+2. 增益 = `audio_target_lufs`（默认 −14）− I，钳在 ±6 dB；
+3. 滤镜链 `volume=<gain>dB,alimiter=limit=0.8414:level=disabled` 一次过，视频流照旧 `-c:v copy`。
+
+真片实测（raw I=−14.9 / TPK=−0.1 dBFS）：增益 +0.90 dB 再限 −1.5 dB，出来 **−14.45 LUFS、−1.37 dBTP**，T4/T5 同时过，且峰留 0.5 dB 余量给 aac 回弹。对比之下，`-af loudnorm=I=-14:TP=-1.5` 一次动态归一化那版实测 −15.36 LUFS / −0.67 dBTP，两项全挂——动态模式在大 LRA 的片子上不准，不要用。
+
+配置项：`audio_target_lufs` / `audio_peak_db` / `audio_fix`（false 关闭）。
+
+### 视频 VAE 换 int8（V2.6.5 · 解码快 35%）
+
+解码是 buqi 链路的第二块成本（8 段 170 s，仅次于采样）。ComfyUI 0.36.0 起给 int8 权重换了更快的解码核，只换 `135 VAELoader` 的文件即可，采样与工作流结构都不用动：
+
+```json
+"video_vae": "minimax_h3_video_vae_int8_convrot.safetensors"
+```
+
+实测（2×10 s 基准，736×416，3 步 beta/euler，cache=Off，同 seed）：
+
+| 视频 VAE | 312 采样 | 344 解码 | 整条 |
+|---|---|---|---|
+| fp16 | 59.30 s | 22.88 s | 80.24 s |
+| int8（首跑） | 57.78 s | 15.16 s | 78.1 s |
+| int8（复跑） | 52.22 s | 14.91 s | 72.0 s |
+
+解码 **22.88 → 14.9 s（−34.9%，约 1.5 倍）**，整条 80.24 → 72.0 s，每 1 秒视频 4.01 → **3.60 s**。按 8 段等比折算，解码 170 s 约降到 113 s，整条 426.9 s 约到 370 s。
+
+画质：抽帧对比（3 s / 15 s）肉眼一致，只有倒影与雾的细节微差；整片 PSNR 29.1 dB 是两次独立采样的对比，SP 双卡本身非确定，不能当纯解码掉质证据。
+
+注意项：`video_vae` 只在 `backend=buqi` 的生产配置里生效（留空则沿用工作流里 135 节点写的 fp16）；ComfyUI 必须 0.36.0+，低于该版本 int8 VAE 反而更慢。
+
+### 再上 Sol-H3-VAE（V2.6.6 · 蒸馏解码器，2 段 6.58 s）
+
+同一仓库还有 NVIDIA Efficient-Large-Model 的蒸馏解码器 Sol-H3-VAE（24 层非因果、整帧解码），ComfyUI 0.43.1+ 核心已能直接用普通 `VAELoader` 打开：
+
+```json
+"video_vae": "minimax_h3_sol_vae_int8_convrot.safetensors"
+```
+
+实测（同为 2×10 s 基准）：
+
+| 视频 VAE | 2 段解码 | 8 段解码 | 8 段整条 |
+|---|---|---|---|
+| fp16 | 22.88 s | 158.7 s | 421–426.9 s |
+| int8 | 14.91 s | 148.2 s | 415.3 s |
+| **Sol int8** | **6.58 s** | **118.5 s** | **372.7 s** |
+
+8 段真片（58.336 s / 1400 帧）**T1–T8 全过**：帧数 175/段未变、响度 −14.59 LUFS、真峰 −1.34 dBTP、7 条接缝帧差 0.004–0.069 平滑。整条 426.9 → **372.7 s**，每 1 秒视频 7.32 → **6.39 s**。
+
+关键观察：2 段解码 Sol 是 int8 的 2.3 倍快，但拉到 8 段只快 20%（118.5 vs 148.2，每段 14.8 s）——**8 段解码的真实瓶颈不是解码核，而是段间 VAE 反复换进换出**，这一块约 60 s 还没吃掉。下一步该往「VAE 常驻 + 分段解码」方向动，而不是继续换解码器。
+
+### 解码前卸载 + 分组批量解码（V2.6.7 · 8 段解码 118.5→19.2 s）
+
+Continuum 的 `H3DecodeCacheHelper`（344）自带两个提速开关，默认都是关的，启动时用环境变量打开即可，不用改工作流：
+
+```bash
+export H3_DECODE_UNLOAD=1   # 进节点先把常驻权重请出显存（采样已结束，UNET 不再需要）
+export H3_DECODE_STACK=1    # 按 latent 长度分组，一次 VAE 调用解多段
+```
+
+实测阶梯（同分镜同参数，8 段真片 1400 帧）：
+
+| 8 段 | 312 采样 | 344 解码 | 整条 | 每 1 秒视频 |
+|---|---|---|---|---|
+| Sol VAE，什么都不开 | 242.95 s | 118.52 s | 372.69 s | 6.39 s |
+| + `H3_DECODE_UNLOAD=1` | 246.94 s | 95.37 s | 357.8 s | 6.13 s |
+| + `H3_DECODE_STACK=1` | 252.04 s | **19.24 s** | **285.4 s** | **4.89 s** |
+
+卸载本身只花 0.05 s（只放引用、不搬权重），是纯赚。分组批量解码把「每段固定开销」彻底摊掉：2 段基准每公里 0.0137 s/帧，8 段批量后 0.0127 s/帧，已经追平。
+
+**踩过的坑（V2.6.7 修）**：`H3_DECODE_STACK` 原实现把所有段 padding 到最长 latent 再拼一个 batch，解码回来是 1672 个单帧行、还会多出 padding 帧，装配器直接抛 `ValueError: decoded chunk counts do not match assembly_plan`。已改成**按 latent 长度分组**（同长才拼），每组 `总帧数 // 段数` 切回各段，不做任何 padding：T=52→175、T=57→192、T=62→209 各自还原，装配后仍 175/段。
+
+注意：这两个开关要 ComfyUI 重启才生效（环境变量在启动时读），SP 组按 (world_size, unet 名, dtype, devices) 锁定，换 unet 必须重启；SP 卡死切勿 `kill -9`，只能重启整机。
+
+音轨侧：`H3_DECODE_STACK` 不影响音频解码，但同一分镜不同 take 的原始响度会漂（本次 −15.20 LUFS 差 0.2 掉出 −14±1），「先量后修」照旧，必要时补 +1~1.5 dB 再 `alimiter` 收峰。
 
 ### 语义核对表（V2.4.3 · 技术检过了不算过）
 
@@ -902,18 +1069,26 @@ git -C $S push
 
 | 版本 | 改了什么 |
 |---|---|
+| 2.6.7 | 解码侧再提速：打开 Continuum 自带的 `H3_DECODE_UNLOAD`（解码前把常驻权重请出显存，0.05 s，纯赚）与 `H3_DECODE_STACK`（按 latent 长度分组批量解码）。8 段真片阶梯：372.69 → 357.8 → **285.4 s**，344 解码 118.52 → 95.37 → **19.24 s**，每 1 秒视频 6.39 → 4.89 s；分组批量后 0.0127 s/帧已追平 2 段基准。修掉原 stack 实现的 padding 重分组错误（它按最长 latent 补齐、返回 1672 单帧行，装配器报 `decoded chunk counts do not match assembly_plan`），改为同长成组、按 `总帧数//段数` 切回。8 段成片 1400 帧、175.00 帧/段，T1–T8 全过（响度那次靠 +1.2 dB 补回 −14.52 LUFS） |
+| 2.6.6 | 视频 VAE 再上 Sol-H3-VAE（蒸馏解码器）。配置项 `video_vae` 换成 `minimax_h3_sol_vae_int8_convrot.safetensors`，ComfyUI 0.43.1+ 核心直接支持普通 `VAELoader` 加载，帧数仍按 175/段 输出。实测：2×10 s 解码 14.91 → **6.58 s**（int8 的 2.3 倍），8 段解码 148.2 → **118.5 s**，整条 415.3 → **372.7 s**（每 1 秒视频 6.39 s），8 段真片 1400 帧 T1–T8 全过（−14.59 LUFS / −1.34 dBTP / 接缝 0.004–0.069）。同时记下一个负结果式观察：8 段每段解码 14.8 s 而 2 段只要 3.3 s/段，说明 8 段解码瓶颈在段间 VAE 换进换出（约 60 s），继续换解码器收益递减 |
+| 2.6.5 | 视频 VAE 换 int8。ComfyUI 0.36.0+ 给 int8 权重换快解码核，只换 `135 VAELoader` 的文件（配置项 `video_vae`，留空沿用工作流 fp16），采样与图结构不动。实测 2×10 s 基准：解码 22.88 s → 14.91 s（−34.9%），整条 80.24 s → 72.0 s，每 1 秒视频 4.01 → 3.60 s；按 8 段折算解码 170 s → 约 113 s、整条 426.9 → 约 370 s。画质抽帧（3 s/15 s）肉眼一致；整片 PSNR 29.1 dB 是两次独立采样对比（SP 非确定），不作纯解码掉质依据 |
+| 2.6.4 | 音频修正改「先量后修」。2.6.3 的固定 −2 dB 限幅在真生产 8 段复跑时踩坑：那一轮 raw I=−14.9 LUFS，限完 −15.21，T4（−14±1）挂、峰虽过（−1.92）。改成 ebur128 量积分响度 → 按 `audio_target_lufs`（默认 −14）补增益（钳 ±6 dB）→ `alimiter` 卡 `audio_peak_db`（默认 −1.5，留 aac 回弹余量）。真片实测 −14.45 LUFS / −1.37 dBTP 双过；对照 `loudnorm=I=-14:TP=-1.5` 一次动态归一化实测 −15.36 / −0.67，两项全挂，弃用。新增 `audio_target_lufs` / `audio_peak_db` / `audio_fix`。同轮验证：V2.6.3 代码在真 8 段跑通，限峰与质检全自动接上（限峰 2 s、整条 426.88 s） |
+| 2.6.3 | 流程内限峰。先枚举算力机 ComfyUI 全部音频节点（87 个），确认**没有真峰限幅节点**可用（`AudioAdjustVolume` 只有增益会把响度一起压、`VeedCleanAudioNode` 是降噪、`ByteDanceSeedAudio15*` 会重生成音轨），故不引第三方节点，改为 `run_ep.py` 内置 `limit_peak()`：拿到产物后、质检前用 ffmpeg `alimiter` 限峰，视频流 `-c:v copy` 不重编码，音频 `aac 192k`，新配置项 `audio_limit_db`（默认 `-2.0`，`0` 关闭）。实测同一 58.33 s 8 段片：原片 +0.71 dBTP 超标 → `-1.5 dB` 限幅后 −1.03（余量仅 0.03，因 aac 重编码回弹 0.47）→ `-2.0 dB` 限幅后 −1.52 dBTP、−14.88 LUFS，T4/T5 同时过，T8 接缝帧差不变。质检从此对交付件跑，不再只查中间件 |
+| 2.6.2 | 质检脚本跨平台。`h3qc.py` / `qc_semantic.py` 原来写死 `D:\...\.ext\Library\bin\ffprobe.exe`，算力机（Linux）一调就 `FileNotFoundError`，而 `run_ep.py` 用的是 `subprocess.run` 不检查返回码——于是「出片成功」掩盖了「质检没跑」。现改按 `WINLY_FFPROBE`/`WINLY_FFMPEG` → `PATH` → 绘世老路径解析，都没有就明确退出提示装 ffmpeg；算力机已装 ffmpeg 6.1.1（`/usr/bin/ffprobe`），无需环境变量。补 8 段实跑质检数字：T1/T2/T3/T4/T6/T7/T8 全过（响度 −14.33 LUFS、7 条接缝帧差 0.004–0.029），**T5 真峰 0.71 dBTP 超标**（限 −1），即 buqi 自生成音轨在 8 段缝合后峰位叠加，交付前必须限峰 |
+| 2.6.1 | buqi 后端首轮 8 段真跑（58.33 s / 1400 帧）踩出两个必修项。① **142 强制 cuda:0**：双卡 SP 实例下 `cuda:0`/`cuda:1` 都合法，widget 里的 `cuda:1` 能过校验，但 14.9 GB 文本编码器 staged 在 cuda:1 后靠 CPU-staging DLPack 搬回 cuda:0，实测 `cudaErrorIllegalAddress` 直接 abort（同一天崩两次，均在采样前）。`fix_devices()` 改为对 `CLIPLoaderMultiGPU` 强制锁定 `cuda:0`（`WINLY_CLIP_DEVICE` 可覆盖），打印 `...→cuda:0(强制)`。② **产物识别**：`SaveVideo` 输出键是 `images`+`subfolder`（片子落 `output\video\`），旧代码只扫 `gifs`/`videos`，跑完报「产物 []」，`h3qc.py` 与语义核对表被静默跳过；现三个键都收、拼 `output\<subfolder>\<filename>`。同时补 8 段整跑耗时：312 采样 246.5 s（4.22 秒/秒视频）、344 解码 158.7 s（每段 19.8 s）、整条 421 s（7.2 秒/秒），定口径为「每 10 秒段 ≈ 50 s」——采样快 4 倍是真的，整条约 2.7 倍 |
+| 2.6.0 | 出片后端双轨：`run_ep.py` 新增 `model_head()`，`backend=buqi` 时把模型头换成 `402 MiniMaxH3SPUNETLoader`（双 3090 Ulysses SP，world_size=2）→ `405 LoraLoaderModelOnly`（ref2v turbo 4 步蒸馏 LoRA）→ `406 BasicScheduler`(beta/3 步)，下游 400 导演台与 312 采样器统一吃 `405` 连线、`312.sigmas` 吃 `406`，B 引擎的「模型 / 一采自定义Sigmas」同源替换；默认 `hyperflow` 原口径不动，可 `--backend` 或配置 `backend` 切换。口径固化为 736×416 / 3 步 / `344 cache_mode=Off` / `--fp16-vae` / **10 秒一段**（实测 20 s 片 80.24 s、30 s 123.1 s、40 s 162.1 s；切 5 秒反而每段多 7.6 s 权重 stage）。首次接线冒烟（10 s 单段、真参考图 5 槽）整条 61.92 s（312 41.27 / 344 13.82 / 191 1.37），画面与参考主体一致。同时写明 SP 组按 `(world_size, unet, dtype, devices)` 锁定、换 unet 必重启、SP 卡死勿 `kill -9` |
 | 2.5.5 | 补 `F-13` 正文密度，修 `F-12` 的量纲错位。`F-12` 量的是拼好的 `detailed_description`，模板自带房间锚/道具锚/变化句/肢体归属句一百多词，而 v3 稿没有 `text` 字段、那条分支跑不到——于是正文再薄也全绿。实测 v10 段 3 正文只有 48 词（合计 144 词）、段 4 合计 138 词，都过了门，成片里模型就把学生脸转正、自己编掉衬衫手印。`F-13` 只量 `desc` + 全部 `cuts[].desc`，阈值 `200×秒数/10`（7.292 秒 = 145 词），低于下限报提示并直接写明后果。回归：v10 命中段 3（144）/段 4（138）两条，v11（段 3 补到 268、段 4 补到 240）0 条 |
 | 2.5.4 | 修 `check_script.py` 的 `S-06` 数漏：头版只扫主镜 `desc`，漏掉 `cuts[].desc`，台词全写在切镜上的段落会被数成 0 句（v8 段 4 的「怎么了？／弦松了。」全在 cut 上，被错报成「剧本 2 句、分镜 0 句」，据此还错判过一版「分镜只有 6 句台词」）。现改成主镜 + 全部切镜一起扫，`dialogue[]` 优先。修完 v5 剧本的 `S-06` 从 4 条降到 3 条（段 6/7/8 的分配差异），v6 剧本 0 条 |
 | 2.5.3 | 把人工返工固化成两道自动门。① **分镜人物层**：`validate_storyboard.py` 新增 `check_ensemble`——`P-08`（本段声明 ≥2 人在场而半数以上镜是 close/insert，特写装不下第二个人，模型会把学生删掉）、`P-09`（衣物/身体印记句既无 `<Subject n>` 也无所有格，裸句按「最近的浅色衣服」挂，v4 手印就是这么贴到老师胸口的）、`W-18`（只有 his/her 没挂 `<Subject n>`）；场景挂在 subjects 里的（v4 tag 3 = the guitar classroom）按场景词表与 props 剔除，不占人数。② **剧本层新脚本** `check_script.py`——`S-01` 画面左右/方位词、`S-02` 正文台词与台词总表段号对不上、`S-03` 标题标称句数≠实际行数、`S-04` 单句超 7 字、`S-05` 段数与分镜不一致、`S-06` 逐段比台词数+逐句比文字（同时认 `dialogue[]` 与 v3 稿的 `<d>[Chinese] …</d>`，语言标签先剥掉）。③ `check_all.py` 加第 0 道剧本层（要 `--script`），编号改为 0/5…4/5，第七节「五道门」升「六道门」。实测：坏稿 v4 命中 `P-08` 4 条 + `P-09` 1 条（段2/3/6/7 特写装不下两人、段3 手印裸句），好稿 v8 仍 0 违规（多 1 条 `W-18` 提示）；剧本 v5 报 12 违规（S-01 6 / S-02 4 / S-03 2）+ 3 条 S-06 |
 | 2.5.2 | 修「单卡实例一张都出不来」：`gen_asset.py` 的 `DEFAULTS` 与导演台工作流节点 142 都把 clip 写死 `cuda:1`（双卡分摊），只起 GPU0 一个实例时提交直接 `HTTP 400 value_not_in_list：device 'cuda:1' not in ['cpu','cuda:0']`，图和片全卡在提交阶段。新增 `gen_asset.resolve_devices(d)` 与 `run_ep.fix_devices(prompt)`，提交前查 `/object_info/CLIPLoaderMultiGPU` 的可选设备（在 `input.optional.device`，不是 `required`），不在列表就回退第一个 `cuda:*` 并打印回退提示；工作流文件受指纹锁保护，只在内存 prompt 上改。双卡双实例时不触发 |
-| 2.5.1 | 补两处「新规则自己没接上」：① check_scene.py 的 L4 槽位校验只扫 subjects、不扫 props——道具占了第 4 槽而配置只有 3 条，L4 照样报绿，要等 un_ep.prep_refs 才炸（V2.4.3 道具升格时漏的）；② alidate_storyboard.py 的 P-03 主镜永远取不到景别——它只从 cuts[].size 取，段级 size 不接进来，主镜一有细节词就无限报 P-03 |
-| 2.5.0 | 评估 GitHub `OpenMontageInc/OpenMontage`（86k★，AGPL-3.0，**只借方法论不 vendor**）后融 A 档三件，全部落在提示词层与校验层：① **变化向量**——v3 稿新增段级 `shots[].size`（六档同 cut），`mk_prompt.build_framing_change()` 把「首镜 → 末镜」链路编译成一句变化句插入提示词（`The frame starts on a full shot … and tightens to a tight insert shot …the camera pushes in with small amplitude at slow speed, and whatever is being handled stays whole inside the frame while it happens.`），跳一档/反向/先收后回各有写法；出处是 OpenMontage 5-aspect 骨架 Spatial 槽的 `how those CHANGE across the beat`，治 13 秒琴身被裁。② **每镜重挂锚**——`P-06` 拦「切镜第一句以人称代词开头、同句没有 `<Subject n>`」，出处 Seedance 指南「模型把每个 Shot 当冷启动，代词接不住」，与 `P-04` 分工（肢体句归 P-04，不重复报），治 47 秒凭空长手。③ **视觉三条**——`P-07`（切镜有 size 段级没写，变化链路算不出）、`B-05`（v3 稿段内镜头数超 `max(2,秒/4)`，原来只有老格式的 `B-01` 管）、`W-15`（同镜光照冲突，模型只取一个）、`W-16`（正文要求画面出现可读文字，横版模型烧成糊块）。`W-17`（单句 and 链）实测误报太多，明确不启用。实测：正例 0 违规 4 提示、官方八项全绿；三负例分别命中 `P-06` / `W-15` / `W-16`；旧稿 v4 仍 14 条红（P-01 9 / P-04 1 / P-05 4），行为无回归 |
-| 2.4.3 | 补两处「技术检满分、画面全错」：① **道具升格为主体**——v3 稿新增 `props`（tag/name/sid/pics/desc/hold/retention），`mk_prompt` 把 `hold` 编译成逐段下发的道具锚（"stays fully inside the frame from the first frame to the last… shown at its full size"），`build_retention` 对 Prop 换默认保留句；新增 `P-01`（用了道具没立卡 / 立了卡本段 `appears` 没带）、`P-02`（出场但没写谁持怎么持在哪）、`P-03`（极近细节句没配 insert/close）② **切镜景别进 schema**——`cuts[].size`（wide/full/medium/mcu/close/insert）编译成「术语 + 裁切线」，`cuts[].angle`（eye/low/high/ots/window/behind），新增 `P-05`（涉及道具或细节的 cut 没写 size）、`W-12`（没写 angle）③ **肢体归属**——`P-04` 按「片段」（句 + `</d>` 台词尾切开）查：肢体特写片段里没有 `<Subject n>` 就报，`W-13` 兜常驻特征（callus/knuckle/forearm）；`summary` 自动补 `cast_guard`（每条手臂都接在肩上）④ 新增 **`qc_semantic.py`** 语义核对表（每段首/中/尾 3 帧 + 三问清单），`run_ep` 成片后自动调用，且明说「这张表不看，不许说成片过了」 |
-| 2.4.2 | 修两处「报成功但画面没变 / 参考图再好也白搭」：① `run_ep.py` 加**存档目录独占**（默认 `<project_dir>_<YYYYmmdd-HHMMSS>`，`--resume` 才复用老目录）+ **分段新产校验**（`seg_*.mp4` 有任一段 mtime 早于提交时刻、或段数不足，打「这次没有真正重渲」并退出码 4）——起因是 SequenceForge 复用同目录旧分段缓存（`seg_*.pt` / `finals\seg_*.mp4`）、只重拼 final 就回 success，整片"重跑"4 分 56 秒，分段全是上一轮的；② `mk_prompt.py` 新增 `build_room_anchor()`，把顶层 `blocking` 五方位编译成正向房间锚句、接在 `style` 后逐段下发——起因是 `blocking` 原来只喂校验器，提示词里房间只有一句模糊描述，模型按"临街琴行门面"先验自搭卷帘门＋红招牌，参考图顶不住 |
-| 2.4.1 | 修四处「校验躲在假的绿灯后面」：① `validate_storyboard.py` 的 v3 分支改为**代跑官方六段式 8 项**（原来只甩一句"请跑 mk_prompt"，然后照样输出"可以提交"），跑不起来时退出码 3 不算绿；② `mk_prompt.py --check` 在官方校验器没载入时改报**退出码 2**（原来 `errs_total` 恒 0 会报"全部段落通过"）；③ `run_ep.py` 改成**稿子先校、环境后锁**，且校验 A 固定用 skill 自己的 `scripts\validate_storyboard.py`（原来用 `SCRIPTS` 变量指向作品目录，跑的是那里的旧副本）；④ `check_scene.py` 新增 **L4 槽位一致**（分镜 `<Picture k>` ↔ 配置 refs ↔ 图在盘上，含 `_refs`/`定稿` 双目录回落），`check_all.py` 增加第 4 道 `run_ep --dry-run`（带 `--config` 才跑）并改掉"全绿就可以进 P5"的话术 |
+| 2.5.1 | 补两处「新规则自己没接上」：① check_scene.py 的 L4 槽位校验只扫 subjects、不扫 props——道具占了第 4 槽而配置只有 3 条，L4 照样报绿，要等 `run_ep.prep_refs` 才炸（V2.4.3 道具升格时漏的）；省略② `validate_storyboard.py` 的 P-03 主镜永远取不到景别——它只从 cuts[].size 取，段级 size 不接进来，主镜一有细节词就无限报 P-03 |
+| 2.5.0 | 评估 GitHub `OpenMontageInc/OpenMontage`（86k★，AGPL-3.0，**只借方法论不 vendor**）后融 A 档三件，全部落在提示词层与校验层：① **变化向量**——v3 稿新增段级 `shots[].size`（六档同 cut），`mk_prompt.build_framing_change()` 把「首镜 → 末镜」链路编译成一句变化句插入提示词；② **每镜重挂锚**——`P-06` 拦「切镜第一句以人称代词开头、同句没有 `<Subject n>`」；③ **视觉三条**——`P-07`、`B-05`、`W-15`（同镜光照冲突）、`W-16`（正文要求画面出现可读文字）。`W-17`（单句 and 链）实测误报太多，明确不启用。实测：正例 0 违规 4 提示、官方八项全绿；三负例分别命中 `P-06` / `W-15` / `W-16`；旧稿 v4 仍 14 条红（P-01 9 / P-04 1 / P-05 4），行为无回归 |
+| 2.4.3 | 补两处「技术检满分、画面全错」：① **道具升格为主体**——v3 稿新增 `props`，`mk_prompt` 把 `hold` 编译成逐段下发的道具锚，新增 `P-01`/`P-02`/`P-03` ② **切镜景别进 schema**——`cuts[].size` 编译成「术语 + 裁切线」，`cuts[].angle`，新增 `P-05`/`W-12` ③ **肢体归属**——`P-04` 按「片段」查，`W-13` 兜常驻特征，`summary` 自动补 `cast_guard` ④ 新增 **`qc_semantic.py`** 语义核对表（每段首/中/尾 3 帧 + 三问清单），`run_ep` 成片后自动调用 |
+| 2.4.2 | 修两处「报成功但画面没变 / 参考图再好也白搭」：① `run_ep.py` 加**存档目录独占**（默认 `<project_dir>_<YYYYmmdd-HHMMSS>`，`--resume` 才复用老目录）+ **分段新产校验**（任一段 mtime 早于提交时刻或段数不足，打「这次没有真正重渲」并退出码 4）；② `mk_prompt.py` 新增 `build_room_anchor()`，把顶层 `blocking` 五方位编译成正向房间锚句、接在 `style` 后逐段下发 |
+| 2.4.1 | 修四处「校验躲在假的绿灯后面」：① `validate_storyboard.py` 的 v3 分支改为**代跑官方六段式 8 项**，跑不起来时退出码 3 不算绿；② `mk_prompt.py --check` 在官方校验器没载入时改报**退出码 2**；③ `run_ep.py` 改成**稿子先校、环境后锁**，且校验 A 固定用 skill 自己的脚本；④ `check_scene.py` 新增 **L4 槽位一致**，`check_all.py` 增加第 4 道 `run_ep --dry-run` |
 | 2.4.0 | 整包 vendor 漫剧老李 V8.2.0-SLIM（`vendor/manju-laoli/`，MIT，只读镜像）并新增第十七节：适用 13 条 / 不适用 6 条覆盖表 + 消化标准动作。他 5 条判据与我们物理冲突（七段式、C33 焦段、C1 30 秒、A 锁、M0 不持有图），所以是"镜像 + 逐条适配"，不是替换流程 |
-| 2.3.0 | 融 A 档四条（出处漫剧老李 V8.2.0-SLIM，全部不依赖 Seedance）：① 分镜加顶层 `blocking` 房间基准 + 段 2 起 `handoff` 末态交接快照（`validate_storyboard.py` 新增 H-07 / H-08 / W-09）；② 禁罗盘角度与画面左右（新增 `COMPASS_BAN`，报 F-04）；③ `assets.json` 新增 `kind=prop` 与场景 `reverse`（道具单实例锁 + 反打盲区母版，`check_scene.py` 扩两支、`gen_asset.py` 自检同步）；④ 新增 `check_all.py` 一键跑三道门，P4 从四道门升为五道门；`render_md.py` 渲染房间基准与交接快照 |
-| 2.2.0 | 加「场景卡四查」：`assets.json` 的场景必须写 `place/view/must_have/must_not_have`；新增 `check_scene.py` 三层校验（清单完整性 / 提示词自洽 / 分镜串景）；`gen_asset.py` 提交前先跑自检，不过就一张都不提交；写明"H3 无负向提示词，否定句没用"；P4 从三道门升为四道门 |
+| 2.3.0 | 融 A 档四条（出处漫剧老李 V8.2.0-SLIM，全部不依赖 Seedance）：① 分镜加顶层 `blocking` 房间基准 + 段 2 起 `handoff` 末态交接快照（`H-07`/`H-08`/`W-09`）；② 禁罗盘角度与画面左右（`F-04`）；③ `assets.json` 新增 `kind=prop` 与场景 `reverse`；④ 新增 `check_all.py` 一键跑三道门，P4 从四道门升为五道门 |
+| 2.2.0 | 加「场景卡四查」：场景必须写 `place/view/must_have/must_not_have`；新增 `check_scene.py` 三层校验；`gen_asset.py` 提交前先跑自检，不过就一张都不提交；写明"H3 无负向提示词，否定句没用"；P4 从三道门升为四道门 |
 | 2.1.4 | 修 B 引擎输出链：补 `CreateVideo`→`SaveVideo`，成片改从 `finals\final_*.mp4` 取 |
 | 2.1.2 | `render_md.py` 支持展开 `cuts`，逐镜列切点与句数 |
 | 2.1.1 | 段内切镜：`cuts` 字段 + 单段上下限写死 + 三条教训 |
@@ -971,5 +1146,3 @@ git -C $S push
 2. 改写成 H3 口径（换字段、换单位、换阈值）；
 3. 落进脚本（`validate_storyboard.py` / `check_scene.py`），并跑正例 + 负例各一次；
 4. 记进 17.1 表格的状态列 + 第十六节版本记录。
-
-
