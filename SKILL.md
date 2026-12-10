@@ -1,7 +1,7 @@
 ---
 name: winly-drama
 description: |
-  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.6.7。本地 MiniMax H3 出片。
+  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.6.8。本地 MiniMax H3 出片。
   丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图（场景四查 + 道具卡）→ 拆分镜（直出 v3 JSON）→
   前端机检 → 提交 ComfyUI 出片 → 后端抽帧质检。
   用于：Winly Drama / 出片 / 跑片 / 一条龙 / 丢小说进去 / 拆分镜 / 写剧本 / 改编成片 /
@@ -15,7 +15,7 @@ description: |
   景别变化 / 段内推近 / 画框裁到哪 / 切镜裸代词 / 光照冲突 / 画面里出现招牌文字 /
   资产图 / 人物卡 / 场景卡 / 道具卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.6.7
+version: 2.6.8
 agent_created: true
 ---
 
@@ -587,8 +587,8 @@ v4 稿跑到 57 秒成片，字面上一句没错，官方八项全绿，画面�
 
 | 后端 | 模型头接线 | 步数 / 调度 | 适用 |
 |---|---|---|---|
-| `hyperflow`（默认，原口径） | `402 HyperFlowLoader` → `403 HyperFlowSigmas` | 由 403 的 widget 定（4 步） | 单卡、无蒸馏 LoRA 的环境 |
-| `buqi` | `402 MiniMaxH3SPUNETLoader`(world_size=2, devices=auto) → `405 LoraLoaderModelOnly` → `406 BasicScheduler` | beta / 3 步 | 双 3090 + NVLink，追出片速度 |
+| `hyperflow`（原口径） | `402 HyperFlowLoader` → `403 HyperFlowSigmas` | 由 403 的 widget 定（4 步） | 单卡、无蒸馏 LoRA 的环境 |
+| `buqi`（2.6.8 起为工作流默认） | `402 MiniMaxH3SPUNETLoader`(world_size=2, devices=auto) → `405 LoraLoaderModelOnly` → `406 BasicScheduler` | beta / 3 步 | 双 3090 + NVLink，追出片速度 |
 
 `buqi` 口径（2026-12-10 深夜实测）：
 
@@ -628,7 +628,30 @@ ComfyUI 直接 abort（2026-12-10 连崩两次，都在采样前、日志里先�
 
 **产物识别修正（V2.6.1）**：`SaveVideo` 的输出键是 `images`（带 `subfolder`，片子落在 `output\video\`），旧代码只扫 `gifs`/`videos`，跑完报「产物 []」，后面 `h3qc.py` 与语义核对表全被跳过。现改成三个键都收、按 `output\<subfolder>\<filename>` 拼真实路径。
 
-**配套环境**：ComfyUI 用仓库 `scripts/start_sp_fp16vae.sh` 起（内含 `NCCL_P2P_LEVEL=NVL`、`MINIMAX_SP_DEVICES=0,1` 等导出）。`--fp16-vae` 不在脚本里就等于白跑。
+**配套环境**：ComfyUI 用仓库 `scripts/start_sp_fp16vae.sh` 起（内含 `NCCL_P2P_LEVEL=NVL`、`MINIMAX_SP_DEVICES=0,1`、`H3_DECODE_UNLOAD=1`、`H3_DECODE_STACK=1` 等导出）。`--fp16-vae` 不在脚本里就等于白跑。
+
+**工作流文件本身已固化 buqi 头（V2.6.8）**
+
+以前 buqi 只是 `run_ep.py` 在内存里换头，工作流文件仍是单卡 HyperFlow 版——打开 UI 点运行还是老口径，图被谁改过也看不出来。现在 `H3-Continuum-导演台接管版.json` 直接就是双卡 SP 版：
+
+| 节点 | 内容 |
+|---|---|
+| `402` | `MiniMaxH3SPUNETLoader`，`minimax_h3_ref2va_pruned_int8_convrot`，`world_size=2`，`devices=auto` |
+| `405` | `LoraLoaderModelOnly`，`minimax_h3_ref2v_turbo_4step_v0.1_comfyui_resized_avg_rank_21_bf16`，`1.0` |
+| `406` | `BasicScheduler`，`beta` / `3` 步 / `denoise 1.0` → `312.sigmas` |
+| `135` | `minimax_h3_sol_vae_int8_convrot` |
+| `344` | `cache_mode=Off` |
+| `142` | `cuda:0`（钉死；双卡 SP 下留在 `cuda:1` 会 abort） |
+
+`403 HyperFlowSigmas` 已删除，`312.model` 与 `400.model` 都从 `405` 取。指纹随之变成 `cf20595378d9055e9a19630ddf627467`；旧图完整保留为 **`H3-Continuum-导演台接管版-hyperflow备份.json`**（md5 `3e03410b794eebe3baedec82e5ab65d6`），要跑 hyperflow 口径就把配置指回那份，`backend` 一并改回 `hyperflow`。
+
+契约表改成 `[312,400,348,316,314,313,351,350,306,344,228,191,135,136,139,142,402,401,405,406]`（403 去掉、加 405/406）；`class_types` 去掉 `HyperFlowLoader`/`HyperFlowSigmas`，加 `MiniMaxH3SPUNETLoader`/`LoraLoaderModelOnly`/`BasicScheduler`。
+
+固化后 1 段冒烟（175 帧 / 7.292 s，真参考图 5 槽）：整条 **62.2 s**，`402` 4.32 s、`312` 46.34 s、`344` 2.46 s、`191` 1.04 s；T1/T2/T3/T5/T6/T7 过，T4 响度 −21.6 LUFS 未过——单段音频太稀、raw 只有 −27.8 LUFS，「先量后修」的增益被 ±6 dB 钳住。这是单段用例自身的特性，8 段 58 秒那轮 raw −14.9 是正常的。
+
+**第三方补丁单独存仓库（V2.6.8）**
+
+分组批量解码改的是 `ComfyUI-H3-Continuum/decode_cache/nodes.py`，那是别人的节点包，插件一升级或重装就没了。改动按原样存成 `patches/h3-decode-cache-stack.patch`，用法见 `patches/README.md`（`git apply -p1` 或 `patch -p1`，改完要重启 ComfyUI 才生效）。
 
 ### 存档目录隔离与「新产」校验（V2.4.2 · 不许跳）
 
@@ -772,7 +795,7 @@ V2.6.3 那一版是固定 −2 dB 限幅，当天晚上用真生产链路复跑 
 
 画质：抽帧对比（3 s / 15 s）肉眼一致，只有倒影与雾的细节微差；整片 PSNR 29.1 dB 是两次独立采样的对比，SP 双卡本身非确定，不能当纯解码掉质证据。
 
-注意项：`video_vae` 只在 `backend=buqi` 的生产配置里生效（留空则沿用工作流里 135 节点写的 fp16）；ComfyUI 必须 0.36.0+，低于该版本 int8 VAE 反而更慢。
+注意项：`video_vae` 只在 `backend=buqi` 的生产配置里生效（留空则沿用工作流里 135 节点写的文件；2.6.8 起 135 已是 Sol int8）；ComfyUI 必须 0.36.0+，低于该版本 int8 VAE 反而更慢。
 
 ### 再上 Sol-H3-VAE（V2.6.6 · 蒸馏解码器，2 段 6.58 s）
 
@@ -1069,9 +1092,10 @@ git -C $S push
 
 | 版本 | 改了什么 |
 |---|---|
+| 2.6.8 | 把 buqi 最终口径固化进工作流文件本身，不再只靠 `run_ep.py` 运行时换头：`402` 改 `MiniMaxH3SPUNETLoader`（ref2va pruned int8 / world_size=2）、新增 `405 LoraLoaderModelOnly`（turbo 4step / 1.0）与 `406 BasicScheduler`（beta×3）→ `312.sigmas`，删 `403 HyperFlowSigmas`、`312.model` 与 `400.model` 改从 `405` 取，`135` 换 Sol int8 VAE、`344 cache_mode=Off`、`142` 钉 `cuda:0`。指纹 `3e03410b` → `cf205953`，旧图存为 `-hyperflow备份.json`；模板契约表与 `class_types` 同步。固化后 1 段冒烟 62.2 s（402 4.32 / 312 46.34 / 344 2.46 / 191 1.04），T1–T3、T5–T7 过，T4 因单段音频稀而不过（非回退）。同时把分组批量解码的第三方改动落成 `patches/h3-decode-cache-stack.patch` + `patches/README.md` |
 | 2.6.7 | 解码侧再提速：打开 Continuum 自带的 `H3_DECODE_UNLOAD`（解码前把常驻权重请出显存，0.05 s，纯赚）与 `H3_DECODE_STACK`（按 latent 长度分组批量解码）。8 段真片阶梯：372.69 → 357.8 → **285.4 s**，344 解码 118.52 → 95.37 → **19.24 s**，每 1 秒视频 6.39 → 4.89 s；分组批量后 0.0127 s/帧已追平 2 段基准。修掉原 stack 实现的 padding 重分组错误（它按最长 latent 补齐、返回 1672 单帧行，装配器报 `decoded chunk counts do not match assembly_plan`），改为同长成组、按 `总帧数//段数` 切回。8 段成片 1400 帧、175.00 帧/段，T1–T8 全过（响度那次靠 +1.2 dB 补回 −14.52 LUFS） |
 | 2.6.6 | 视频 VAE 再上 Sol-H3-VAE（蒸馏解码器）。配置项 `video_vae` 换成 `minimax_h3_sol_vae_int8_convrot.safetensors`，ComfyUI 0.43.1+ 核心直接支持普通 `VAELoader` 加载，帧数仍按 175/段 输出。实测：2×10 s 解码 14.91 → **6.58 s**（int8 的 2.3 倍），8 段解码 148.2 → **118.5 s**，整条 415.3 → **372.7 s**（每 1 秒视频 6.39 s），8 段真片 1400 帧 T1–T8 全过（−14.59 LUFS / −1.34 dBTP / 接缝 0.004–0.069）。同时记下一个负结果式观察：8 段每段解码 14.8 s 而 2 段只要 3.3 s/段，说明 8 段解码瓶颈在段间 VAE 换进换出（约 60 s），继续换解码器收益递减 |
-| 2.6.5 | 视频 VAE 换 int8。ComfyUI 0.36.0+ 给 int8 权重换快解码核，只换 `135 VAELoader` 的文件（配置项 `video_vae`，留空沿用工作流 fp16），采样与图结构不动。实测 2×10 s 基准：解码 22.88 s → 14.91 s（−34.9%），整条 80.24 s → 72.0 s，每 1 秒视频 4.01 → 3.60 s；按 8 段折算解码 170 s → 约 113 s、整条 426.9 → 约 370 s。画质抽帧（3 s/15 s）肉眼一致；整片 PSNR 29.1 dB 是两次独立采样对比（SP 非确定），不作纯解码掉质依据 |
+| 2.6.5 | 视频 VAE 换 int8。ComfyUI 0.36.0+ 给 int8 权重换快解码核，只换 `135 VAELoader` 的文件（配置项 `video_vae`，留空沿用工作流里的文件），采样与图结构不动。实测 2×10 s 基准：解码 22.88 s → 14.91 s（−34.9%），整条 80.24 s → 72.0 s，每 1 秒视频 4.01 → 3.60 s；按 8 段折算解码 170 s → 约 113 s、整条 426.9 → 约 370 s。画质抽帧（3 s/15 s）肉眼一致；整片 PSNR 29.1 dB 是两次独立采样对比（SP 非确定），不作纯解码掉质依据 |
 | 2.6.4 | 音频修正改「先量后修」。2.6.3 的固定 −2 dB 限幅在真生产 8 段复跑时踩坑：那一轮 raw I=−14.9 LUFS，限完 −15.21，T4（−14±1）挂、峰虽过（−1.92）。改成 ebur128 量积分响度 → 按 `audio_target_lufs`（默认 −14）补增益（钳 ±6 dB）→ `alimiter` 卡 `audio_peak_db`（默认 −1.5，留 aac 回弹余量）。真片实测 −14.45 LUFS / −1.37 dBTP 双过；对照 `loudnorm=I=-14:TP=-1.5` 一次动态归一化实测 −15.36 / −0.67，两项全挂，弃用。新增 `audio_target_lufs` / `audio_peak_db` / `audio_fix`。同轮验证：V2.6.3 代码在真 8 段跑通，限峰与质检全自动接上（限峰 2 s、整条 426.88 s） |
 | 2.6.3 | 流程内限峰。先枚举算力机 ComfyUI 全部音频节点（87 个），确认**没有真峰限幅节点**可用（`AudioAdjustVolume` 只有增益会把响度一起压、`VeedCleanAudioNode` 是降噪、`ByteDanceSeedAudio15*` 会重生成音轨），故不引第三方节点，改为 `run_ep.py` 内置 `limit_peak()`：拿到产物后、质检前用 ffmpeg `alimiter` 限峰，视频流 `-c:v copy` 不重编码，音频 `aac 192k`，新配置项 `audio_limit_db`（默认 `-2.0`，`0` 关闭）。实测同一 58.33 s 8 段片：原片 +0.71 dBTP 超标 → `-1.5 dB` 限幅后 −1.03（余量仅 0.03，因 aac 重编码回弹 0.47）→ `-2.0 dB` 限幅后 −1.52 dBTP、−14.88 LUFS，T4/T5 同时过，T8 接缝帧差不变。质检从此对交付件跑，不再只查中间件 |
 | 2.6.2 | 质检脚本跨平台。`h3qc.py` / `qc_semantic.py` 原来写死 `D:\...\.ext\Library\bin\ffprobe.exe`，算力机（Linux）一调就 `FileNotFoundError`，而 `run_ep.py` 用的是 `subprocess.run` 不检查返回码——于是「出片成功」掩盖了「质检没跑」。现改按 `WINLY_FFPROBE`/`WINLY_FFMPEG` → `PATH` → 绘世老路径解析，都没有就明确退出提示装 ffmpeg；算力机已装 ffmpeg 6.1.1（`/usr/bin/ffprobe`），无需环境变量。补 8 段实跑质检数字：T1/T2/T3/T4/T6/T7/T8 全过（响度 −14.33 LUFS、7 条接缝帧差 0.004–0.029），**T5 真峰 0.71 dBTP 超标**（限 −1），即 buqi 自生成音轨在 8 段缝合后峰位叠加，交付前必须限峰 |
