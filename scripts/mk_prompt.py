@@ -310,9 +310,26 @@ def build_detailed(doc, shots, single=None):
     return "\n".join(parts)
 
 
+def _used_subjects(subjects, shots):
+    """只保留本段 / 本批真正出场的主体（Audio 恒留）。
+
+    V2.8.0：subject_definitions 原先无脑全列。链式里不出现的 Subject 仍被逐字描述，
+    模型就照描述把人画进来——EP01 镜 4/5（李时珍单人镜）连出两轮"两个主角"就是这个原因。
+    retention 早就按 appears 过滤了，definitions 没跟上，等于半拉子。
+    """
+    tags = set()
+    for sh in shots:
+        tags |= set(sh.get("appears") or [])
+    keep = []
+    for s in subjects:
+        if (s.get("type") or "") == "Audio" or s.get("tag") in tags:
+            keep.append(s)
+    return keep
+
+
 def assemble_one(doc, shot):
     """单段完整六段式：提交给 H3 的最小单位。"""
-    subjects = list(doc.get("subjects") or []) + list(doc.get("props") or [])
+    subjects = _used_subjects(list(doc.get("subjects") or []) + list(doc.get("props") or []), [shot])
     fields = {
         "subject_definitions": build_subject_defs(subjects),
         "summary": build_summary(doc),
@@ -332,7 +349,7 @@ def assemble_one(doc, shot):
 
 def assemble(doc):
     shots = doc.get("shots") or []
-    subjects = list(doc.get("subjects") or []) + list(doc.get("props") or [])
+    subjects = _used_subjects(list(doc.get("subjects") or []) + list(doc.get("props") or []), shots)
     fields = {
         "subject_definitions": build_subject_defs(subjects),
         "summary": build_summary(doc),

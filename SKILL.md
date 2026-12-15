@@ -1,7 +1,7 @@
 ---
 name: winly-drama
 description: |
-  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.7.0。本地 MiniMax H3 出片。
+  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.8.0。本地 MiniMax H3 出片。
   丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图（场景四查 + 道具卡）→ 拆分镜（直出 v3 JSON）→
   前端机检 → 提交 ComfyUI 出片 → 后端抽帧质检。
   用于：Winly Drama / 出片 / 跑片 / 一条龙 / 丢小说进去 / 拆分镜 / 写剧本 / 改编成片 /
@@ -15,9 +15,10 @@ description: |
   穿模 / 手穿进琴身 / 琴穿进人 / 手消失 / 指头合不拢 / 琴颈弦断 / 接触句 / 人和东西粘在一起 /
   参考图带手 / 道具图里有一只手 / 六指 / 多几根手指 / 手和琴黏住 /
   景别变化 / 段内推近 / 画框裁到哪 / 切镜裸代词 / 光照冲突 / 画面里出现招牌文字 /
-  资产图 / 人物卡 / 场景卡 / 道具卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard。
+  资产图 / 人物卡 / 场景卡 / 道具卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard /
+  链式引导 / 场景切不过去 / 单人镜里冒出两个人 / 首帧驱动 / 批次切分 / 科普分期片。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.7.0
+version: 2.8.0
 agent_created: true
 ---
 
@@ -764,6 +765,38 @@ node_errors: {"142": value_not_in_list  device: 'cuda:1' not in ['cpu','cuda:0']
 
 双卡双实例并行（每实例单卡、各自 `--cuda-device`）时这段不会触发（cuda:1 不在列表里就回退）；但**双卡 SP 单实例**（buqi 后端）必须按上面 V2.6.1 的强制锁定走，cuda:1 合法却会把实例打崩，别被「校验过了」骗过去。
 
+### 批次切分：链式引导 vs 首帧驱动（V2.8.0 · 科普类必看）
+
+**链式引导是有前提的**：`SequenceForge` 把上一段的末帧当下一段的引导帧（`guide_frames=22`），模型会强延续上一段的空间、人数与主体。这个前提是**一场戏连续拍**——一个房间、一桌人、说话不动窝。科普分期片不是这么走的：每 5 秒换一个构图（书页 → 书房 → 书墙 → 图鉴 → 灶台 → 树下），链式一接就把上一段的场景硬拖过来。EP01 二十七镜按 7 批链式跑了三轮，A 批五次重跑全漂：该是"纸签滑到右栏"出成"绒球特写"、该是"李时珍单人伏案"出成"两个主角同框"、该是"书墙抽格背影"出成"伏案写字"。改成 20 批（每批 1–3 段）一次全过。
+
+**切批判据（按空间分，不按镜号顺序分）**：
+
+| 相邻两镜的关系 | 处理 |
+|---|---|
+| 同一场景、动作连续（如 1-2-3 都在同一本摊开的书上） | 可同批，批内 ≤5 段 |
+| 换场景 / 换主体 / 换时间（书页 → 书房 → 书墙） | **必须换批**，新批第一段吃不到上一段的引导帧 |
+| 历史人物插入镜、图鉴特写镜、空镜道具 | 一律单段成批（`segments=1`）最稳 |
+
+代价很小：单段批含启动约 30–80 秒，19 批跑完 27 镜总共 17 分钟，比链式反复返工省得多。
+
+**首帧驱动（Keyframe-first）**：每个镜先出一张定版首帧图，出片时这一镜只挂这一张（`pics=[slot]`、`refs` 单槽、`as` 命名 `v16sNN.png`、`label` = `sNN`）。单段批里，首帧是唯一的构图真相，`desc` 只负责"从这张图开始怎么动"。这样换场景、换人数都不再靠模型猜。
+
+**summary 必须中性（比 subject 过滤更早生效）**：`summary` 写 "The two characters and the historical figures act out…"，就算 subject 已按 `appears` 过滤、definition 里根本没有那两个主角，模型照样把两个主角画进每一段。summary 只写场景与事件，**不点任何主体名**：`The dandelion entry of an old herbal is acted out in a photorealistic miniature on a walnut desk.`
+
+**`subject_definitions` 也要按 `appears` 过滤（V2.8.0 已修）**：`retention_analysis` 早就只列本段出场主体，`subject_definitions` 却一直全列——不出现的角色被逐字描述，模型就照描述画进来。`mk_prompt.py` 新增 `_used_subjects()`，`assemble_one` / `assemble` 都走它（Audio 恒留）。原型是本项目临时补丁，v2.8.0 收进脚本。
+
+**拼接口径（V2.8.0 更正旧说法）**：`finals/seg_00N.mp4` 已经是完整段（124 或 141 帧，416×736、24fps），**不是"多 5 帧"**，不需要逐段 trim。直接按镜号 concat，再整体 `setpts` 拉齐到配音时长即可：
+
+```
+ffmpeg -f concat -safe 0 -i list.txt -i 配音.wav \
+  -filter_complex "[0:v]setpts=<目标时长/实际总长>*PTS,fps=24,scale=416:736[v]" \
+  -map "[v]" -map 1:a -c:v libx264 -crf 19 -c:a aac -b:a 192k -t <目标时长> out.mp4
+```
+
+EP01 实测：27 段合计 142.29 秒，配音 143.5927 秒，`setpts=1.009146` 慢 0.9%，观感无差。**配音先定稿，视频时长向配音对齐**；反过来剪音频会吃掉尾句。
+
+**配音跨机交接**：配音在 vm 上生成、片子在本机算力机上拼，直接 scp 走不通。把定稿 wav 上传拿 CDN 链接，算力机 `curl` 下来再 `atempo` 复原（V5 = V4 × atempo 1.2），落盘后 `ffprobe` 核时长必须是 143.592744，对上了再拼。
+
 ---
 
 ## 九、P6 后端质检（第二道检验）
@@ -985,6 +1018,12 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 | **切镜第一句用 `His` / `He` 开头，人就长歪、手凭空出现** | 模型把每个 `Shot` 当冷启动，代词和"同一个人"它接不住 | 2.5.0 `P-06` 拦；每镜重挂 `<Subject n>`，或把该动作并回上一句带标签的话 |
 | **一镜里又写窗光又写霓虹，出来只有一种光** | 冲突光照模型只取一个，另一条等于白写 | 2.5.0 `W-15`；一镜锁死一个光源 |
 | **要求画面出现招牌字/门牌字，出来是糊块** | 横版模型烧不准可读文字 | 2.5.0 `W-16`；文字交给后期，画面只写形状与位置 |
+| **该切到书房，画面还停在上一个场景；单人镜里老出现两个主角** | 链式引导帧强延续上一段空间与人数（`guide_frames=22`），科普片每 5 秒换构图根本接不住 | 2.8.0 按空间分块切批，换场景就换批；历史人物镜、图鉴镜单段成批 |
+| **subject 已过滤，画面里还是有那个不该在的人** | `summary` 点了主体名，比 definition 更早生效 | summary 只写场景与事件，不点任何角色 |
+| **`subject_definitions` 里躺着本段根本不出场的人** | `assemble_one` 全量列 subjects，只有 retention 按 `appears` 过滤 | 2.8.0 `_used_subjects()` 统一过滤（Audio 恒留） |
+| **书页上自己长出满屏竖排汉字，STYLE 里写 blank 也压不住** | H3 对"书页"有强先验，空白纸面它必补字 | 无解，转后期：给书页镜头压暗/虚焦/加蒙版遮挡，或干脆不给书页大特写；可读文字一律剪映花字 |
+| **成片总长比设定短一截，逐段 trim 越剪越乱** | 误以为 `seg_00N.mp4` 多了 5 帧；其实采样器裁帧只发生在它自己拼 final 时 | `seg_*.mp4` 直接 concat，整体 `setpts` 拉齐配音，别逐段切 |
+| **`run_ep` 报 success 就跑来交片** | 脚本末尾那行 `× 上面那张语义表没看，不许说成片过了` 是真规矩 | 抽帧看语义表：人物在不在、人数对不对、道具结构对不对，再交 |
 
 ---
 
@@ -1149,6 +1188,7 @@ git -C $S push
 | 版本 | 改了什么 |
 |---|---|
 | 2.7.0 | 两条用户拍板的规矩落地（2026-12-11）：① **提示词预算铁律 `F-14`**——正文每 7.292 秒硬上限 450 词，`validate_storyboard.py` 新增 ERROR 级检查，超一条即不通过；起因 EP01 二十二段里十四段 550–700 词，只报 `W_REF_LENGTH` 警告照样出片，成片动作被抹平、手部与持物细节最先丢。② **画风改锁 3D 国漫（仿三维国风动画）**，赛璐璐·二维国漫标记弃用；P0 画风选项与禁用词表同步，`gen_asset.py` 新增 `STYLE_TAIL`/`STYLE_NEG` 与清单 `style` 字段（默认 `3d_guoman`），资产图自动接三维质感尾句（次表面皮肤、织纹布料、三维发丝、景深体积光、接触阴影），并删掉旧 `DEFAULT_NEG` 里的 `3d render`/`cgi`。③ 顺手修两个默认项：`unet` 反斜杠改正斜杠（旧值必 HTTP 400）、`device_clip` 默认 `cuda:0`（`cuda:1` 跨卡搬运会 `cudaErrorIllegalAddress` 崩实例）。 |
+| 2.8.0 | 链式引导的适用边界落地（2026-12-15，EP01 蒲公英 27 镜实跑）：① **批次按空间分，不按镜号分**——链式 `guide_frames=22` 会把上一段空间强拖进下一段，科普片每镜换构图，链式跑了三轮五遍全漂；改 20 批（1–3 段/批）一次全过，27 镜 17 分钟。新增「批次切分 vs 首帧驱动」整节，含切批判据表与拼接口径。② **`subject_definitions` 按 `appears` 过滤**（`_used_subjects()`，Audio 恒留）——以前只有 retention 过滤，不出现的角色照样被描述、照样被画进来。③ **summary 中性铁律**：summary 点主体名比 definition 更早生效，只写场景与事件。④ 更正拼接旧说法：`seg_00N.mp4` 是完整段，concat 后整体 `setpts` 拉齐配音即可，别逐段 trim。⑤ 实战教训补 6 行（书页自长汉字的后期打法、配音跨机交接、语义表必须看）。 |
 | 2.6.9 | 把官方 `h3-prompt-writing` 与 T8 提示词库并进本 skill（2026-12-10）：① 新增 `references/H3接触与几何约束条例-v2.2.md`——接触句六要素（部位/承物面/方向/力与惯性/相对位置/可见后果）、参考槽职责分层（`<Subject>` 与 `<Picture>` 不许混）、道具参考图禁带手、结尾约束六类白名单、机位安全区；② 官方原文 `references/official/base-en.txt`+`ref-en.txt` 入库；③ `validate_storyboard.py` 新增 `W-19` 接触机检（正反例已回归）；④ 红线三扩四；⑤ 挂接 T8 机制库 282 例。起因是 EP01-P1 八段四处穿模：左手消失、吉他穿学生胸口、握琴颈手断开、手臂插琴身、指板末端断弦 |
 | 2.6.8 | 把 buqi 最终口径固化进工作流文件本身，不再只靠 `run_ep.py` 运行时换头：`402` 改 `MiniMaxH3SPUNETLoader`（ref2va pruned int8 / world_size=2）、新增 `405 LoraLoaderModelOnly`（turbo 4step / 1.0）与 `406 BasicScheduler`（beta×3）→ `312.sigmas`，删 `403 HyperFlowSigmas`、`312.model` 与 `400.model` 改从 `405` 取，`135` 换 Sol int8 VAE、`344 cache_mode=Off`、`142` 钉 `cuda:0`。指纹 `3e03410b` → `cf205953`，旧图存为 `-hyperflow备份.json`；模板契约表与 `class_types` 同步。固化后 1 段冒烟 62.2 s（402 4.32 / 312 46.34 / 344 2.46 / 191 1.04），T1–T3、T5–T7 过，T4 因单段音频稀而不过（非回退）。同时把分组批量解码的第三方改动落成 `patches/h3-decode-cache-stack.patch` + `patches/README.md` |
 | 2.6.7 | 解码侧再提速：打开 Continuum 自带的 `H3_DECODE_UNLOAD`（解码前把常驻权重请出显存，0.05 s，纯赚）与 `H3_DECODE_STACK`（按 latent 长度分组批量解码）。8 段真片阶梯：372.69 → 357.8 → **285.4 s**，344 解码 118.52 → 95.37 → **19.24 s**，每 1 秒视频 6.39 → 4.89 s；分组批量后 0.0127 s/帧已追平 2 段基准。修掉原 stack 实现的 padding 重分组错误（它按最长 latent 补齐、返回 1672 单帧行，装配器报 `decoded chunk counts do not match assembly_plan`），改为同长成组、按 `总帧数//段数` 切回。8 段成片 1400 帧、175.00 帧/段，T1–T8 全过（响度那次靠 +1.2 dB 补回 −14.52 LUFS） |
