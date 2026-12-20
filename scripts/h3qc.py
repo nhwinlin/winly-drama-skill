@@ -8,7 +8,7 @@ H3 成片质检 + 台账  h3qc.py
     python h3qc.py 成片.mp4 --json 台账.json
 
 技术检 8 项（过 / 不过 / 待看）：
-    T1 帧数合规（17k+5，124–362）
+    T1 帧数合规（链式 17kn+5：首段 17k+5，其余每段 17k）
     T2 分辨率 32 倍数
     T3 音轨存在
     T4 整体响度 −14±1 LUFS
@@ -271,11 +271,21 @@ def main():
 
     fr = info["frames"]
     if a.segments:
-        per = fr / float(a.segments)
-        ok_frames = abs(per - round(per)) < 0.02 and round(per) >= 124 and round(per) <= 362 \
-            and (round(per) - 5) % 17 == 0
-        add("T1", "每段帧数 17k+5", ok_frames,
-            "%d 帧 / %d 段 = %.2f 帧/段" % (fr, a.segments, per))
+        n = a.segments
+        # 链式续拍实测口径（2026-12-20 复核 ea33_*/ep01_p1_*/jzs30 等多批运行）：
+        # 提交给模型的每段都是 17k+5，但只有首段真出 17k+5；第 2 段起每段少 5 帧，
+        # 实出 17k。所以整片帧数 = 17kn+5，不是 n×(17k+5)。
+        # 124 帧/段 × 3 段 = 372 是错的账；真实是 124+119+119 = 362。
+        base = fr - 5
+        k_int = base % 17 == 0 and base > 0 and (base // 17) % n == 0
+        k = (base // 17 // n) if k_int else 0
+        ok_frames = bool(k_int) and 17 * k + 5 >= 124
+        if k_int:
+            detail = "%d 帧 / %d 段 = 首段 %d + %d×%d 帧（k=%d，链式第 2 段起掉 5 帧）" % (
+                fr, n, 17 * k + 5, n - 1, 17 * k, k)
+        else:
+            detail = "%d 帧 / %d 段，除不尽 17kn+5 网格（应为首段 17k+5 + 其余 17k）" % (fr, n)
+        add("T1", "总帧数 17kn+5（链式）", ok_frames, detail)
     else:
         add("T1", "总帧数（仅供参考）", None,
             "%d 帧 @%.0ffps = %.3f 秒（17k+5 只约束单段，整片拼接后必然不满足）"

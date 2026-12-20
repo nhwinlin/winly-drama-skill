@@ -798,9 +798,13 @@ def main():
         lock_classes(cfg)
 
     total = sum(round(float(s["seconds"]) * 24) for s in doc["shots"])
+    # 链式续拍的真实帧数账（2026-12-20 实测多批运行）：每段提交 17k+5，只有首段真出 17k+5，
+    # 第 2 段起每段少 5 帧（接缝那 5 帧不重复输出）。所以成片 = 首段 + 其余各 -5。
+    chain = total - 5 * (len(doc["shots"]) - 1) if len(doc["shots"]) > 1 else total
     print("\n提交计划")
     print("     分镜 %s" % os.path.basename(sbfile))
-    print("     段数 %d　总帧 %d　时长 %.2f 秒" % (len(doc["shots"]), total, total / 24.0))
+    print("     段数 %d　请求帧 %d（%.2f 秒）　实出帧 %d（%.2f 秒）"
+          % (len(doc["shots"]), total, total / 24.0, chain, chain / 24.0))
     print("     画幅 %d×%d　预设 %s" % (cfg.get("width") or 736, cfg.get("height") or 416,
                                        cfg.get("preset") or "Draft"))
     print("     参考图 %s" % [r.get("as") for r in (cfg.get("refs") or [])])
