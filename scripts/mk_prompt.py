@@ -55,11 +55,12 @@ def _find_sf():
         base_depth = root.rstrip(os.sep).count(os.sep)
         for dirpath, dirnames, _files in os.walk(root):
             dirnames[:] = [d for d in dirnames if not d.startswith(".")]
-            if dirpath.count(os.sep) - base_depth >= 4:
-                dirnames[:] = []
-                continue
+            # 先认、后剪枝：/media/<盘>/ComfyUI/custom_nodes 正好在第 4 层，
+            # 先剪枝会把这一层剪掉，永远扫不到（V2.10.2 修）
             if SF_DIRNAME in dirnames:
                 return os.path.join(dirpath, SF_DIRNAME)
+            if dirpath.count(os.sep) - base_depth >= 4:
+                dirnames[:] = []
     return None
 
 
