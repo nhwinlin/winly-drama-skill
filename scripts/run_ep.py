@@ -938,11 +938,17 @@ def main():
         v = max(vids, key=os.path.getmtime)
         v = limit_peak(v, cfg)
         print("\n跑质检 %s" % os.path.basename(v))
+        # 段界按「实出帧」累加，不按请求秒数累加：链式续拍只有首段真出 17k+5，
+        # 第 2 段起每段少 5 帧（SKILL 第八节「帧数账」）。按秒数累加会让第二道缝
+        # 起偏 ~0.21 s（5 帧），h3qc 的段界判据当场取错位置。
         seams = []
-        c = 0.0
-        for s in doc["shots"][:-1]:
-            c += round(float(s["seconds"]) * 24) / 24.0
-            seams.append("%.2f" % c)
+        acc = 0
+        shots = doc["shots"]
+        for i, s in enumerate(shots):
+            req = int(round(float(s["seconds"]) * 24))
+            acc += req if i == 0 else max(0, req - 5)
+            if i < len(shots) - 1:
+                seams.append("%.2f" % (acc / 24.0))
         cmd = [sys.executable, os.path.join(HERE, "h3qc.py"), v,
                "--segments", str(len(doc["shots"])), "--note", cfg["run_name"]]
         if seams:

@@ -7,7 +7,7 @@ H3 成片质检 + 台账  h3qc.py
     python h3qc.py 成片.mp4 --seams 8.0,16.0,24.0   # 指定接缝时间点，算帧差
     python h3qc.py 成片.mp4 --json 台账.json
 
-技术检 8 项（过 / 不过 / 待看）：
+技术检 11 项（过 / 不过 / 待看）：
     T1 帧数合规（链式 17kn+5：首段 17k+5，其余每段 17k）
     T2 分辨率 32 倍数
     T3 音轨存在
@@ -15,7 +15,13 @@ H3 成片质检 + 台账  h3qc.py
     T5 真峰 ≤ −1 dBTP
     T6 无黑帧
     T7 无 1.5 秒以上定格（模型吞动作 / 卡死）
+    T7b 片尾模型静止（仅 --fl2va，提示项）
     T8 接缝帧差（给 --seams 才算；好缝 0.02–0.03，坏缝 0.08+）
+    T9 段界无台阶（亮/边/色电平台阶，给 --seams 才判）
+    T10 无段界外硬断点（提示项：镜内跳场 / 跳镜）
+    T11 无色度累积漂移（提示项，不判失败）
+
+V2.10.6 起 T9/T10/T11 默认开扫；--no-scan 关掉。--fl2va 时 T7 容忍片尾模型静止。
 
 技术检全过 ≠ 整体过。视觉检（景别、人物数、手、脸漂移）必须人眼或抽帧另做。
 """
@@ -139,6 +145,221 @@ def freezedetect(path, noise=0.002, dur=1.5):
     return segs
 
 
+# ---------------- 基线台阶扫描（V2.10.6） ----------------
+# 来源：lcz.me/topic/3732 的 128 秒 / 10 段 latent 续接实测。
+# 坏缝的帧差常常低于全片均值（53.4s 处亮度一帧掉 6.09、边缘能量掉一半，
+# 但该帧帧间差只有 3.70 < 均值 3.87），所以「只看帧差尖峰」必然漏检。
+# 正解是看台阶相对邻域的水平：
+#   台阶 = |值[i] − 值[i−1]|
+#   邻域 = 前后各 36 帧（不含自己）台阶的中位数
+# 三条量分开算：亮度 YAVG、边缘能量（sobel 后的 YAVG）、色度（ΔU/ΔV 合成）。
+# 另：latent 链式会让上一段的色偏被下一段继承（同帖 54s–1:44 的粉调），
+# 重跑单段修不掉，只能靠色度基准漂移提示 + 定期色校准。
+
+SCAN_WIN = 36      # 邻域半径（帧），算局部噪声用
+SCAN_HALF = 18     # 电平前后各取多少帧算中位（0.75 秒 @24fps）
+SEAM_RATIO = 3.0   # 段界处：单轴台阶 ÷ 邻域中位 的倍数阈值
+JUMP_RATIO = 6.0   # 段界外：需 ≥2 轴同时超这个倍数才算硬断点
+SCAN_Y_MIN = 3.0   # 亮度台阶下限（0–255 码值，2 以下看不出来）
+SCAN_E_MIN = 2.5   # 边缘能量台阶下限（1.8 这种在静画面里也能量出 5 倍，属噪声）
+SCAN_C_MIN = 1.5   # 色度台阶下限（ΔU/ΔV 合成，码值）
+
+
+def _median(xs):
+    xs = sorted(xs)
+    n = len(xs)
+    if not n:
+        return 0.0
+    m = n // 2
+    return xs[m] if n % 2 else (xs[m - 1] + xs[m]) / 2.0
+
+
+def _steps(v):
+    return [abs(v[i] - v[i - 1]) for i in range(1, len(v))]
+
+
+def stats_series(path, vf):
+    """跑一遍 ffmpeg（滤镜 + signalstats + metadata 打印），取逐帧统计。
+
+    signalstats 给 YAVG / UAVG / VAVG / YDIF；vf 里先挂 sobel 得到的就是边缘能量。
+    """
+    out = run([FFMPEG, "-hide_banner", "-nostats", "-i", path, "-an",
+               "-vf", vf + ",signalstats,metadata=print:file=-",
+               "-f", "null", "-"])
+    frames = []
+    cur = None
+    for line in out.splitlines():
+        s = line.strip()
+        if s.startswith("frame:"):
+            if cur:
+                frames.append(cur)
+            cur = {"t": None}
+            m = re.search(r"pts_time:([-\d.]+)", s)
+            if m:
+                cur["t"] = float(m.group(1))
+        elif cur is not None and "=" in s and "signalstats" in s:
+            k, v = s.split("=", 1)
+            k = k.split(".")[-1]
+            try:
+                cur[k] = float(v)
+            except ValueError:
+                pass
+    if cur:
+        frames.append(cur)
+    return frames
+
+
+def baseline_scan(path, fps=24.0, seam_ts=None):
+    """扫亮度/边缘/色度三类台阶。
+
+    返回 {frames, seams:[...], jumps:[...]}：
+      seams = 已知段界处的台阶判定（给 --seams 才有）
+      jumps = 段界外的硬断点候选（≥2 轴同时跳，且都是局部噪声的 6 倍以上）
+    """
+    y = stats_series(path, "signalstats")
+    e = stats_series(path, "sobel,signalstats")
+    n = min(len(y), len(e))
+    if n < 2 * SCAN_WIN + 8:
+        return {"frames": n, "seams": [], "jumps": [], "too_short": True}
+    yv = [fr.get("YAVG") for fr in y[:n]]
+    uv = [fr.get("UAVG") for fr in y[:n]]
+    vv = [fr.get("VAVG") for fr in y[:n]]
+    ev = [fr.get("YAVG") for fr in e[:n]]
+    if None in yv or None in uv or None in vv or None in ev:
+        return None
+    fps = fps or 24.0
+    ts = [fr.get("t") for fr in y[:n]]
+    ts = [t if t is not None else i / fps for i, t in enumerate(ts)]
+
+    dY = _steps(yv)
+    dE = _steps(ev)
+    dC = [((uv[i] - uv[i - 1]) ** 2 + (vv[i] - vv[i - 1]) ** 2) ** 0.5
+          for i in range(1, n)]
+
+    def ratio(arr, k):
+        """台阶 ÷ 邻域（前后 36 帧、跳过自己±2）台阶中位。"""
+        lo, hi = max(0, k - SCAN_WIN), min(len(arr), k + SCAN_WIN + 1)
+        med = _median([arr[j] for j in range(lo, hi) if abs(j - k) > 2])
+        if med < 0.05:
+            med = 0.05
+        return arr[k] / med, arr[k]
+
+    def axis_hits(k):
+        rY, sY = ratio(dY, k)
+        rE, sE = ratio(dE, k)
+        rC, sC = ratio(dC, k)
+        return {"rY": rY, "sY": sY, "rE": rE, "sE": sE, "rC": rC, "sC": sC}
+
+    seams = []
+    for st in (seam_ts or []):
+        i = int(round(st * fps))
+        best = None
+        for k in (i - 3, i - 2, i - 1, i, i + 1, i + 2):   # 段界可能偏几帧，取最重
+            if k < SCAN_WIN or k >= len(dY) - SCAN_WIN:
+                continue
+            m = axis_hits(k)
+            score = max(m["rY"], m["rE"], m["rC"])
+            if best is None or score > best["score"]:
+                best = dict(m, score=score, k=k, t=round(ts[k + 1], 3))
+        if best is None:
+            continue
+        flag = ((best["rY"] >= SEAM_RATIO and best["sY"] >= SCAN_Y_MIN)
+                or (best["rE"] >= SEAM_RATIO and best["sE"] >= SCAN_E_MIN)
+                or (best["rC"] >= SEAM_RATIO and best["sC"] >= SCAN_C_MIN))
+        # 段界后的电平偏移：色偏从这里开始累积的指纹
+        preY = _median(yv[max(0, i - SCAN_HALF):i])
+        postY = _median(yv[i:i + SCAN_HALF])
+        pu = _median(uv[max(0, i - SCAN_HALF):i])
+        pv = _median(vv[max(0, i - SCAN_HALF):i])
+        qu = _median(uv[i:i + SCAN_HALF])
+        qv = _median(vv[i:i + SCAN_HALF])
+        seams.append({
+            "asked": round(st, 2), "t": best["t"], "flag": bool(flag),
+            "rY": round(best["rY"], 1), "sY": round(best["sY"], 2),
+            "rE": round(best["rE"], 1), "sE": round(best["sE"], 2),
+            "rC": round(best["rC"], 1), "sC": round(best["sC"], 2),
+            "lvlY": round(postY - preY, 2),
+            "lvlC": round(((qu - pu) ** 2 + (qv - pv) ** 2) ** 0.5, 2),
+        })
+
+    jumps = []
+    seam_idx = [int(round(st * fps)) for st in (seam_ts or [])]
+    for k in range(SCAN_WIN, len(dY) - SCAN_WIN):
+        if any(abs(k + 1 - si) <= int(round(0.5 * fps)) for si in seam_idx):
+            continue                        # 段界（含恢复边）归 T9，不在 T10 重复报
+        m = axis_hits(k)
+        strong = []
+        if m["rY"] >= JUMP_RATIO and m["sY"] >= SCAN_Y_MIN * 2:
+            strong.append("Y")
+        if m["rE"] >= JUMP_RATIO and m["sE"] >= SCAN_E_MIN * 2:
+            strong.append("E")
+        if m["rC"] >= JUMP_RATIO and m["sC"] >= SCAN_C_MIN * 2:
+            strong.append("C")
+        if len(strong) < 2:                 # 单轴多半是运动，不算断点
+            continue
+        jumps.append({
+            "t": round(ts[k + 1], 3), "kinds": "".join(strong),
+            "r": round(max(m["rY"], m["rE"], m["rC"]), 1),
+            "ydif": None if y[k + 1].get("YDIF") is None else round(y[k + 1]["YDIF"], 2),
+        })
+
+    merged = []
+    for h in sorted(jumps, key=lambda x: x["t"]):
+        if merged and h["t"] - merged[-1]["t"] <= 0.3:
+            if h["r"] > merged[-1]["r"]:
+                merged[-1] = h
+        else:
+            merged.append(h)
+    merged.sort(key=lambda x: -x["r"])
+    return {"frames": n, "seams": seams, "jumps": merged[:8],
+            "jump_count": len(merged)}
+
+
+def chroma_drift(path, fps=24.0, sec=1.0, run_min=8, dev_min=2.0):
+    """按秒聚合 U/V 均值，找「同方向连续偏离全片中位」的段。
+
+    只作提示：场景本身换色（火光、黄昏）也会触发，不能判失败。
+    """
+    frames = stats_series(path, "signalstats")
+    if len(frames) < 8:
+        return None
+    buckets = {}
+    for fr in frames:
+        t, u, v = fr.get("t"), fr.get("UAVG"), fr.get("VAVG")
+        if t is None or u is None or v is None:
+            continue
+        buckets.setdefault(int(t // sec), []).append((u, v))
+    keys = sorted(buckets)
+    if len(keys) < run_min:
+        return None
+    U = [_median([x[0] for x in buckets[k]]) for k in keys]
+    V = [_median([x[1] for x in buckets[k]]) for k in keys]
+    gu, gv = _median(U), _median(V)
+    runs = []
+    for name, arr, g in (("U", U, gu), ("V", V, gv)):
+        cur = None
+        for idx, k in enumerate(keys):
+            d = arr[idx] - g
+            if abs(d) < dev_min:
+                cur = None
+                continue
+            sign = 1 if d > 0 else -1
+            if cur and cur["sign"] == sign:
+                cur["end"] = k
+                cur["peak"] = d if abs(d) > abs(cur["peak"]) else cur["peak"]
+            else:
+                cur = {"axis": name, "sign": sign, "start": k, "end": k, "peak": d}
+                runs.append(cur)
+    out = []
+    for r in runs:
+        if r["end"] - r["start"] + 1 >= run_min:
+            out.append({"axis": r["axis"], "from": r["start"] * sec,
+                        "to": (r["end"] + 1) * sec,
+                        "peak_dev": round(r["peak"], 2),
+                        "secs": r["end"] - r["start"] + 1})
+    return out or None
+
+
 def frame_stats(path, t, fps=24.0):
     """取 t 时刻单帧：返回 (平均像素, 拉普拉斯方差=清晰度)。用于判接缝帧是否被糊。"""
     import numpy as np
@@ -252,6 +473,9 @@ def main():
     ap.add_argument("--json", default="", help="台账输出 JSON 路径")
     ap.add_argument("--segments", type=int, default=0, help="成片由几段拼接而成（用于判每段帧数）")
     ap.add_argument("--note", default="", help="本次备注（版本号/改动）")
+    ap.add_argument("--no-scan", action="store_true", help="跳过 T9/T10/T11 台阶与色度漂移扫描")
+    ap.add_argument("--fl2va", action="store_true",
+                    help="首尾帧片：容忍片尾约 1 秒模型静止（FL2VA 到 last_frame 必静）")
     a = ap.parse_args()
 
     if not os.path.exists(a.video):
@@ -312,23 +536,89 @@ def main():
         "0 段" if not bl else "%d 段：%s" % (len(bl), bl[:4]))
 
     fz = freezedetect(a.video)
+    tail_fz = []
+    if a.fl2va and fz:
+        # FL2VA 到 last_frame 后末尾约 1 秒是模型必静（论坛 /3917 实测），
+        # 不是吞动作、也不是卡死。片尾 1.6 秒内收尾的定格单独记账，不算失败。
+        tail_line = info["duration"] - 1.6
+        keep = []
+        for st, en in fz:
+            if (en is None or en >= tail_line) and (en or info["duration"]) - st <= 1.8:
+                tail_fz.append((st, en))
+            else:
+                keep.append((st, en))
+        fz = keep
     add("T7", "无 1.5s+ 定格", len(fz) == 0,
         "0 段" if not fz else "%d 段：%s" % (len(fz), fz[:6]))
+    if tail_fz:
+        add("T7b", "片尾模型静止（FL2VA 行为）", None,
+            "%d 段：%s（已容忍，必要时抽帧找动作落点截断）" % (len(tail_fz), tail_fz[:3]))
+
+    seam_ts = []
+    for s in a.seams.split(","):
+        s = s.strip()
+        if not s:
+            continue
+        try:
+            seam_ts.append(float(s))
+        except ValueError:
+            pass
 
     seams = []
-    if a.seams.strip():
-        for s in a.seams.split(","):
-            s = s.strip()
-            if not s:
-                continue
-            seams.append(seam_report(a.video, float(s), info["fps"] or 24.0))
-        if seams:
-            ghosts = [x for x in seams if "叠影" in (x.get("verdict") or "")]
-            add("T8", "接缝无叠影", len(ghosts) == 0,
-                " | ".join("%.2fs 帧差%.3f 清晰%.2f %s"
-                           % (x["t"], x["diff"] or 0,
-                              x["sharp_ratio"] if x["sharp_ratio"] is not None else -1,
-                              x["verdict"]) for x in seams))
+    for st in seam_ts:
+        seams.append(seam_report(a.video, st, info["fps"] or 24.0))
+    if seams:
+        ghosts = [x for x in seams if "叠影" in (x.get("verdict") or "")]
+        add("T8", "接缝无叠影", len(ghosts) == 0,
+            " | ".join("%.2fs 帧差%.3f 清晰%.2f %s"
+                       % (x["t"], x["diff"] or 0,
+                          x["sharp_ratio"] if x["sharp_ratio"] is not None else -1,
+                          x["verdict"]) for x in seams))
+
+    scan = None
+    drift = None
+    if not a.no_scan:
+        scan = baseline_scan(a.video, info["fps"] or 24.0, seam_ts)
+        drift = chroma_drift(a.video, info["fps"] or 24.0)
+
+    def fmt_seam(s):
+        return "%.2fs Y×%.1f(%.2f) E×%.1f(%.2f) C×%.1f(%.2f) 电平ΔY%+.1f ΔC%.1f" % (
+            s["asked"], s["rY"], s["sY"], s["rE"], s["sE"],
+            s["rC"], s["sC"], s["lvlY"], s["lvlC"])
+
+    if scan is None:
+        add("T9", "段界无台阶（亮/边/色）", None, "跳过（--no-scan / 滤镜缺失）")
+        add("T10", "无段界外硬断点", None, "跳过")
+    elif scan.get("too_short"):
+        add("T9", "段界无台阶（亮/边/色）", None,
+            "%d 帧，不足 %d 帧算邻域中位" % (scan["frames"], 2 * SCAN_WIN + 8))
+        add("T10", "无段界外硬断点", None, "帧数不足")
+    else:
+        ss = scan["seams"]
+        if not seam_ts:
+            add("T9", "段界无台阶（亮/边/色）", None,
+                "未给 --seams；全片扫到 %d 处断点，见 T10" % scan.get("jump_count", 0))
+        elif not ss:
+            add("T9", "段界无台阶（亮/边/色）", None, "段界太靠边，取不到邻域")
+        else:
+            bad = [s for s in ss if s["flag"]]
+            add("T9", "段界无台阶（亮/边/色）", len(bad) == 0,
+                " | ".join(fmt_seam(s) for s in (bad or ss)[:4]))
+        js = scan["jumps"]
+        add("T10", "无段界外硬断点", None,
+            "0 处（%d 帧全扫）" % scan["frames"] if not js else
+            "%d 处（疑镜内跳场/跳镜，需人眼确认）：%s" % (
+                scan.get("jump_count", len(js)),
+                " | ".join("%.2fs[%s] ×%.1f" % (h["t"], h["kinds"], h["r"]) for h in js[:4])))
+
+    if drift:
+        add("T11", "无色度累积漂移", None,
+            " | ".join("%s %.0f–%.0fs 偏移%+.1f（%d 秒）"
+                       % (d["axis"], d["from"], d["to"], d["peak_dev"], d["secs"])
+                       for d in drift[:3]))
+    else:
+        add("T11", "无色度累积漂移", None,
+            "未检出" if not a.no_scan else "跳过")
 
     fails = [c for c in checks if c["result"] == "FAIL"]
     ledger = {
@@ -339,7 +629,10 @@ def main():
         "loudness": ld,
         "black": bl,
         "freeze": fz,
+        "freeze_tail_model": tail_fz,
         "seams": seams,
+        "baseline_scan": scan,
+        "chroma_drift": drift,
         "tech_checks": checks,
         "tech_pass": len(fails) == 0,
         "verdict": "技术检通过（视觉检另做）" if not fails else "技术检不通过 %d 项" % len(fails),
