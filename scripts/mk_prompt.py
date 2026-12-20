@@ -23,8 +23,48 @@ import re
 import sys
 import argparse
 
-SF = r"D:\comfyui_V10.3_整合版（绘世）\ComfyUI\custom_nodes\ComfyUI-minimaxH3-SequenceForge"
-if os.path.isdir(SF) and SF not in sys.path:
+SF_DIRNAME = "ComfyUI-minimaxH3-SequenceForge"
+
+
+def _find_sf():
+    """SequenceForge 插件目录：环境变量 → WINLY_COMFYUI 同目录 → 本文件相对位置
+    → 绘世老路径 → 常见挂载点扫描。找不到返回 None。
+
+    V2.10.1：原先写死 D:\\comfyui_V10.3...\\SequenceForge，算力机（Linux）上
+    import prompts 必失败 → validate_storyboard 报 OFF-00 → run_ep 门禁 fail-closed
+    直接停跑。门禁拦对了，但拦在路径上，不是拦在稿子上。
+    """
+    cands = []
+    env_sf = os.environ.get("WINLY_SEQFORGE")
+    if env_sf:
+        cands.append(env_sf)
+    comfy = os.environ.get("WINLY_COMFYUI")
+    if comfy:
+        cands.append(os.path.join(comfy, "custom_nodes", SF_DIRNAME))
+    here = os.path.dirname(os.path.abspath(__file__))
+    cands.append(os.path.join(here, "..", "ComfyUI", "custom_nodes", SF_DIRNAME))
+    cands.append(r"D:\comfyui_V10.3_整合版（绘世）\ComfyUI\custom_nodes" + os.sep + SF_DIRNAME)
+    for c in cands:
+        if c and os.path.isdir(c):
+            return os.path.abspath(c)
+    # 兜底：常见挂载点浅扫（算力机是 /media/<盘>/ComfyUI/custom_nodes/...）
+    roots = ["/media", "/mnt", os.path.expanduser("~"), "/opt"]
+    for root in roots:
+        if not os.path.isdir(root):
+            continue
+        base_depth = root.rstrip(os.sep).count(os.sep)
+        for dirpath, dirnames, _files in os.walk(root):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            if dirpath.count(os.sep) - base_depth >= 4:
+                dirnames[:] = []
+                continue
+            if SF_DIRNAME in dirnames:
+                return os.path.join(dirpath, SF_DIRNAME)
+    return None
+
+
+SF = _find_sf()
+if SF and SF not in sys.path:
     sys.path.insert(0, SF)
 
 try:
@@ -429,7 +469,9 @@ def main():
         if not OFFICIAL:
             # 官方校验器没载入时 errs_total 恒为 0，绝不能报"全部通过"（V2.4.1）
             print("\n× 官方校验器没载入（%s），本次没有校验任何东西——这不是通过" % _import_err)
-            print("  查 SequenceForge 插件路径：%s" % SF)
+            print("  查到的 SequenceForge 目录：%s" % (SF or "一个都没找到"))
+            print("  定位顺序：WINLY_SEQFORGE → WINLY_COMFYUI/custom_nodes → 本脚本同级 → 绘世老路径 → /media /mnt ~ /opt 浅扫")
+            print("  修法：export WINLY_SEQFORGE=/路径/ComfyUI/custom_nodes/ComfyUI-minimaxH3-SequenceForge")
             sys.exit(2)
         print("\n%s" % ("全部段落通过" if errs_total == 0 else "共 %d 条错误" % errs_total))
         sys.exit(0 if errs_total == 0 else 1)

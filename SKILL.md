@@ -1,7 +1,7 @@
 ---
 name: winly-drama
 description: |
-  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.10.0。本地 MiniMax H3 出片。
+  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.10.1。本地 MiniMax H3 出片。
   丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图（场景四查 + 道具卡）→ 拆分镜（直出 v3 JSON）→
   前端机检 → 首帧定版（gate 门禁）→ 提交 ComfyUI 出片 → 后端抽帧质检。
   用于：Winly Drama / 出片 / 跑片 / 一条龙 / 丢小说进去 / 拆分镜 / 写剧本 / 改编成片 /
@@ -20,7 +20,7 @@ description: |
   资产图 / 人物卡 / 场景卡 / 道具卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard /
   链式引导 / 场景切不过去 / 单人镜里冒出两个人 / 首帧驱动 / 批次切分 / 科普分期片 / 抽帧自查 / 首帧重出 / 无主之手 / 主体替换。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.10.0
+version: 2.10.1
 agent_created: true
 ---
 
@@ -1287,6 +1287,7 @@ git -C $S push
 
 | 版本 | 改了什么 |
 |---|---|
+| 2.10.1 | **官方校验器路径改成可探测**（2026-12-20，算力机实跑被拦发现）：`scripts\mk_prompt.py` 里 SequenceForge 目录写死 `D:\comfyui_V10.3_整合版（绘世）\ComfyUI\custom_nodes\ComfyUI-minimaxH3-SequenceForge`，在算力机（Linux，`/media/winly/新加卷/ComfyUI`）上 `import prompts` 必失败 → `validate_storyboard` 记 `OFF-00` → `run_ep.py` 校验 A 返回码非 0 → 门禁 fail-closed 直接停跑。**门禁拦得对，但拦在路径上，不是拦在稿子上**：A31-N 三段的物理/内容检查其实全过。现改 `_find_sf()` 五级定位：`WINLY_SEQFORGE` → `WINLY_COMFYUI/custom_nodes` → 脚本同级 `../../ComfyUI/custom_nodes` → 绘世老路径 → `/media` `/mnt` `~` `/opt` 浅扫（深度 4）；失败提示改成列出候选顺序与 `export WINLY_SEQFORGE=...` 修法。实测：临时用 `PYTHONPATH` 指到算力机 SequenceForge 后，官方 8 项跑起来、三段 `E_*` 全清零，同配置同 seed 出片成功（冷启 134.96 s / 热态 90.26 s）。同轮记两条负结果：`--use-ck-attention` 进不到 H3 双卡 SP 采样（前两段速度与 pytorch 同级，第三段第 2 步卡死、GPU1 空转、GPU0 23.3 GB 打满）；本机单次耗时波动 33%（2.2–4.1 s/it），论坛那种 +20% 注意力收益单次对比读不出来 |
 | 2.10.0 | **门禁台 `scripts\gate.py`**（2026-12-20，出处 GitHub `shawn86574-prog/One-Take` v2.27.0，MIT，只借判据不借环境）：七阶段升八阶段，新增 **K1 首帧定版**，六个台账落在 `_台账\gate\`。四道新门——① `probe` 环境自检（网关 / 工作流 md5 / ffmpeg / 台账可写），阻断项拦 P5、降级项退 3；② `keyframe` 首帧三门槛（色温门自动算 `R-B≥+10`、暖占比 `≥20%`、同批极差 `≤12`；结构 / 视线 / i2v 三项人工签字，签字绑 sha256，改图即作废）；③ `batch` 批次放行（P4 过 + 本批首帧全签 + 工作流已锁 + 网关在线，缺一不放）；④ `motion` 真运动判定（256×144 灰度 6fps 帧差中位数 ≥5.0，<3.0 判废）。另加 `workflow` 工作流指纹锁（file_sha256 + graph_sha256，图变了要 `--accept`）、`ratio` 有效出片率（生成秒 ÷ 成片秒）、`status` 位置对账（打断/换会话先跑）。`stage` 强制前置门禁：上一阶段未 approved 拒推进，跳过必须写理由，批准必须写人。新增 `references\gate-铁律.md`（G-01~G-12 + 不搬的四条）。实测：五张真实首帧色温门全过（R-B +17.6~+35.5）、阶段越级被拦、签字缺项被拦、图改后指纹被拦、网关离线放行被拦。修：命令速查里写死的 `C:\Users\nhwin` 改成 `$env:LOCALAPPDATA` |
 | 2.7.0 | 两条用户拍板的规矩落地（2026-12-11）：① **提示词预算铁律 `F-14`**——正文每 7.292 秒硬上限 450 词，`validate_storyboard.py` 新增 ERROR 级检查，超一条即不通过；起因 EP01 二十二段里十四段 550–700 词，只报 `W_REF_LENGTH` 警告照样出片，成片动作被抹平、手部与持物细节最先丢。② **画风改锁 3D 国漫（仿三维国风动画）**，赛璐璐·二维国漫标记弃用；P0 画风选项与禁用词表同步，`gen_asset.py` 新增 `STYLE_TAIL`/`STYLE_NEG` 与清单 `style` 字段（默认 `3d_guoman`），资产图自动接三维质感尾句（次表面皮肤、织纹布料、三维发丝、景深体积光、接触阴影），并删掉旧 `DEFAULT_NEG` 里的 `3d render`/`cgi`。③ 顺手修两个默认项：`unet` 反斜杠改正斜杠（旧值必 HTTP 400）、`device_clip` 默认 `cuda:0`（`cuda:1` 跨卡搬运会 `cudaErrorIllegalAddress` 崩实例）。 |
 | 2.8.0 | 链式引导的适用边界落地（2026-12-15，EP01 蒲公英 27 镜实跑）：① **批次按空间分，不按镜号分**——链式 `guide_frames=22` 会把上一段空间强拖进下一段，科普片每镜换构图，链式跑了三轮五遍全漂；改 20 批（1–3 段/批）一次全过，27 镜 17 分钟。新增「批次切分 vs 首帧驱动」整节，含切批判据表与拼接口径。② **`subject_definitions` 按 `appears` 过滤**（`_used_subjects()`，Audio 恒留）——以前只有 retention 过滤，不出现的角色照样被描述、照样被画进来。③ **summary 中性铁律**：summary 点主体名比 definition 更早生效，只写场景与事件。④ 更正拼接旧说法：`seg_00N.mp4` 是完整段，concat 后整体 `setpts` 拉齐配音即可，别逐段 trim。⑤ 实战教训补 6 行（书页自长汉字的后期打法、配音跨机交接、语义表必须看）。 |
