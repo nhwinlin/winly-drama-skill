@@ -1,10 +1,12 @@
 ---
 name: winly-drama
 description: |
-  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.9.0。本地 MiniMax H3 出片。
+  Winly Drama（WINLY）· 小说到成片的一条龙生产线 V2.10.0。本地 MiniMax H3 出片。
   丢小说或剧本进去，一路走完：立项锁 → 写剧本 → 备资产图（场景四查 + 道具卡）→ 拆分镜（直出 v3 JSON）→
-  前端机检 → 提交 ComfyUI 出片 → 后端抽帧质检。
+  前端机检 → 首帧定版（gate 门禁）→ 提交 ComfyUI 出片 → 后端抽帧质检。
   用于：Winly Drama / 出片 / 跑片 / 一条龙 / 丢小说进去 / 拆分镜 / 写剧本 / 改编成片 /
+  门禁 / 台账 / 对账 / 进度到哪了 / 首帧签字 / 首帧三门槛 / 色温门 / 批次放行 / 有效出片率 /
+  环境自检 / 工作流锁 / 指纹变了 / 帧差 / 站桩判定 / 交付清单 / 降级项 /
   低精度样片 / 分镜校验 / 场景校验 / 场景不对 / 内景出成街景 / 琴房里出现卷闸 / 招牌乱码 /
   重跑 / 假重跑 / 复用旧分段 / 提示词里没有房间 / 存档目录 /
   道具没立卡 / 琴身不见了 / 只剩琴头 / 多出一只手 / 六指 / 多几条手臂 / 景别 / size / 语义核对 /
@@ -18,26 +20,30 @@ description: |
   资产图 / 人物卡 / 场景卡 / 道具卡 / 缺图补图 / 新作品出片 / 换一部戏做片 / 对账 / storyboard /
   链式引导 / 场景切不过去 / 单人镜里冒出两个人 / 首帧驱动 / 批次切分 / 科普分期片 / 抽帧自查 / 首帧重出 / 无主之手 / 主体替换。
   不用于：纯写小说正文（novel-core）、云端 Seedance 投喂（short-drama-director，本版只把它当规则库）。
-version: 2.8.0
+version: 2.10.0
 agent_created: true
 ---
 
 # Winly Drama · 小说到成片
 
-**一句话**：丢进来的是小说或剧本，走出去的是片子。中间七个阶段，每个阶段都有一道过不去就不许往下走的门。
+**一句话**：丢进来的是小说或剧本，走出去的是片子。中间八个阶段，每个阶段都有一道过不去就不许往下走的门。
 
 **一个判断**：只要挂了参考图，官方就走 **Ref2VA 六段式**，不是三字段。格式错了，后面再怎么改措辞都是白改——这是历史上六代返工的病根。
 
 **一个结构**：分镜的唯一真相是 v3 JSON。人读的分镜稿由 `render_md.py` 从 JSON 生成，不是手写。手写稿和 JSON 一旦分家，校验过的就不是出片的那个东西。
 
+**一个账本**：进度、环境、工作流、首帧签字、放行、出片率全部落在 `<作品>\_台账\gate\`。换会话、换机器、隔天回来，先 `gate.py status` 对账——不靠对话记忆，也不靠"我记得跑到哪儿了"。
+
 ---
 
-## 一、七阶段总览
+## 一、八阶段总览
 
 ```
-P0 立项锁  →  P1 剧本  →  P2 资产  →  P3 分镜  →  P4 前端校验  →  P5 出片  →  P6 后端质检
-   锁          体检         出卡        出 JSON       机检清零          提交         抽帧验片
+P0 立项锁 → P1 剧本 → P2 资产 → P3 分镜 → P4 前端校验 → K1 首帧定版 → P5 出片 → P6 后端质检
+   锁         体检       出卡      出 JSON      机检清零        逐帧签字         提交        抽帧验片
 ```
+
+**K1 是 V2.10.0 新加的一道门**（出处 OneTake v2.27.0，见第十八节）：首帧是成片的天花板，模型忠实继承首帧的光色、构图、姿态、视线，首帧错一个字都补不回来。所以它单独成阶段、单独签字，没签不许进批。
 
 | 阶段 | 进去什么 | 出来什么 | 过不去的门 |
 |---|---|---|---|
@@ -46,8 +52,9 @@ P0 立项锁  →  P1 剧本  →  P2 资产  →  P3 分镜  →  P4 前端校�
 | **P2** 资产 | 剧本里的人物 / 场景 / 关键道具 | `资产卡\_refs\` 下的图 | **场景四查不过 = 不进 P5**；**道具缺 state 或带人手 = 不进 P5**；主角卡缺失 = 不进 P5（图没好照样能先写 P3，见下） |
 | **P3** 分镜 | 剧本 + 资产卡 | `storyboard-v3.json` | 帧数不在网格 = 不改；**多段缺 blocking / 段 2 起缺 handoff = 不改** |
 | **P4** 前端校验 | v3 JSON + 配置 | 校验报告（`E_*` 清零） | 有 E 级 = 不提交 |
-| **P5** 出片 | 配置 + 图 | `成片\*.mp4` | 三道锁不过 = 不跑 |
-| **P6** 后端质检 | 成片 | 质检报告 + 人工四看 | 叠影/响度不达标 = 回 P3 改 |
+| **K1** 首帧定版 | 定版首帧 PNG | `keyframe_ledger.jsonl` 里的签字 | **色温门不过 = 重绘**；结构/视线/i2v 三项没签 = 不许签；签完图又改了 = 签字作废 |
+| **P5** 出片 | 配置 + 图 | `成片\*.mp4` | 三道锁不过 = 不跑；**本批首帧没签 = 不跑**（`gate.py batch` 拦） |
+| **P6** 后端质检 | 成片 | 质检报告 + 人工四看 | 叠影/响度不达标 = 回 P3 改；帧差 <3.0 = 回 P5 重跑 |
 
 **P2 与 P3 可以并行**：分镜不依赖图出完，只依赖槽号约定。图没好也能先把 JSON 写完。
 
@@ -132,10 +139,10 @@ references/dialogue-doctor-7d.md
 
 剧本、分镜、调度、表演这些方法论不在本 skill 里，在 **`short-drama-director`** 里。本 skill 只负责把它翻译成 H3 能执行的东西。
 
-**基础路径**：
+**基础路径**（`$env:LOCALAPPDATA` 展开后即为下面这串，换机器只换用户名）：
 
 ```
-C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\short-drama-director
+$env:LOCALAPPDATA\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\short-drama-director
 ```
 
 | 阶段 | 必读 | 拿来干什么 |
@@ -615,13 +622,22 @@ v4 稿跑到 57 秒成片，字面上一句没错，官方八项全绿，画面�
 
 **这一层查的是"稿子对不对"**：帧数、结构、槽号、字数、语法、这个场景是不是这场戏那个地方、这件东西是不是那件东西。查不出画面好不好看。
 
+过了这一层，立刻落账再进 K1：
+
+```powershell
+& $PY "$S\scripts\gate.py" stage --project $P P4 approved --by 用户 --artifact "校验报告.json"
+& $PY "$S\scripts\gate.py" keyframe --project $P "资产卡\_refs\S01-琴行-H3.png" --sign --structure ok --gaze ok --i2v ok --by 用户
+```
+
+**别跳过 K1**：首帧就是成片的天花板——色温不对、人数不对、瞳孔看镜头，后面改多少字都补不回来（V2.9.0 的「三类归属」已经证明过这一点）。
+
 ---
 
 ## 八、P5 出片
 
 ### 闸门（不许跳过）
 
-提交前报三个数，等确认（批次 4，规范见第十四节）：
+**先过 `gate.py batch`**（P4 过 + 本批首帧全签 + 工作流已锁 + 网关在线，缺一条直接不放行），再报三个数，等确认（批次 4，规范见第十四节）：
 
 ```
 段数 / 总时长 / 画幅   +   预计耗时
@@ -802,6 +818,14 @@ EP01 实测：27 段合计 142.29 秒，配音 143.5927 秒，`setpts=1.009146` 
 ## 九、P6 后端质检（第二道检验）
 
 **这一层查的是"画面对不对"，前端查不出来。**
+
+三道自动检验在外，还补一道**真运动**：动作镜（打斗、跑、挥、抓）抽帧看是站桩还是真动，`gate.py motion` 给数——
+
+```powershell
+& $PY "$S\scripts\gate.py" motion "$P\成片\EP01-P1-mix_00001_.mp4"
+```
+
+判据：256×144 灰度、6fps，**帧差中位数 ≥5.0 才算动了**；<3.0 直接判废（站桩、慢镜、一张静图糊弄），3.0–5.0 回看是不是一镜塞了两件事或机位太远。这条不替代抽帧看图，只把「明明没动却报成功」挡在交付外面。
 
 `run_ep.py` 自动跑 `h3qc.py`：
 
@@ -1012,6 +1036,7 @@ mid11.py  → 只挑改过的镜，取中点 1 帧横排，一眼对比改前改
 ├─ 剧本\             EP01.md、EP01-P1-琴行-v3.json、assets.json
 ├─ 资产卡\_refs\     C01-主角-H3.png、S01-琴行-H3.png
 ├─ _台账\            立项锁.md、runs\（提交存档）、assets\
+│   └─ gate\         stage_ledger.json、host_profile.json、workflow/keyframe/batch 台账、ratio.json
 └─ 成片\             EP01-P1-mix_00001_.mp4、_核对\（语义核对表 + 三问清单）
 ```
 
@@ -1023,7 +1048,7 @@ mid11.py  → 只挑改过的镜，取中点 1 帧横排，一眼对比改前改
 **skill 真实路径（本机）**：
 
 ```
-C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\winly-drama
+$env:LOCALAPPDATA\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\winly-drama
 ```
 
 ---
@@ -1090,9 +1115,22 @@ C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspa
 `$S` = skill 根，`$P` = 作品根，`$PY` = ComfyUI 的 python。
 
 ```powershell
-$S  = 'C:\Users\nhwin\AppData\Local\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\winly-drama'
+$S  = "$env:LOCALAPPDATA\Doubao\User Data\Default\.doubao\agent_mode\workspace\.user_skills\winly-drama"
 $P  = '<作品根>'
 $PY = 'D:\comfyui_V10.3_整合版（绘世）\python\python.exe'
+
+# 门禁台（V2.10.0）：建账 → 环境自检 → 位置对账 → 推阶段
+& $PY "$S\scripts\gate.py" init   --project $P
+& $PY "$S\scripts\gate.py" probe  --project $P --config "$P\剧本\EP01-P1-配置.json"
+& $PY "$S\scripts\gate.py" status --project $P
+& $PY "$S\scripts\gate.py" stage  --project $P P4 approved --by 用户 --artifact "校验报告.json"
+
+# 首帧定版 K1：先看数（色温自动算），再签字（结构/视线/i2v 三项）；签完图一改就作废
+& $PY "$S\scripts\gate.py" keyframe --project $P "资产卡\_refs\S01-琴行-H3.png"
+& $PY "$S\scripts\gate.py" keyframe --project $P "资产卡\_refs\S01-琴行-H3.png" --sign --structure ok --gaze ok --i2v ok --by 用户
+
+# 批次放行：P4 过 + 本批首帧全签 + 工作流已锁 + 网关在线，缺一条不放行
+& $PY "$S\scripts\gate.py" batch --project $P --batch f --refs "资产卡\_refs\a.png" "资产卡\_refs\b.png"
 
 # 资产
 & $PY "$S\scripts\gen_asset.py" --project $P --dry-run
@@ -1123,6 +1161,10 @@ $PY = 'D:\comfyui_V10.3_整合版（绘世）\python\python.exe'
 # 后端质检：技术 8 项 / 语义核对表（run_ep 会自动跑；单独跑就这样）
 & $PY "$S\scripts\h3qc.py" "$P\成片\EP01-P1-mix_00001_.mp4" --segments 8
 & $PY "$S\scripts\qc_semantic.py" "$P\成片\EP01-P1-mix_00001_.mp4" --json "$P\剧本\EP01-P1-琴行-v4.json" --out "$P\成片\_核对"
+
+# 真运动判定（帧差中位数 ≥5.0；<3.0 判废）与有效出片率（生成秒 ÷ 成片秒）
+& $PY "$S\scripts\gate.py" motion "$P\成片\EP01-P1-mix_00001_.mp4"
+& $PY "$S\scripts\gate.py" ratio  --project $P --final "$P\成片\EP01-P1-mix_00001_.mp4" --segs "$P\成片\segs"
 ```
 
 ---
@@ -1245,6 +1287,7 @@ git -C $S push
 
 | 版本 | 改了什么 |
 |---|---|
+| 2.10.0 | **门禁台 `scripts\gate.py`**（2026-12-20，出处 GitHub `shawn86574-prog/One-Take` v2.27.0，MIT，只借判据不借环境）：七阶段升八阶段，新增 **K1 首帧定版**，六个台账落在 `_台账\gate\`。四道新门——① `probe` 环境自检（网关 / 工作流 md5 / ffmpeg / 台账可写），阻断项拦 P5、降级项退 3；② `keyframe` 首帧三门槛（色温门自动算 `R-B≥+10`、暖占比 `≥20%`、同批极差 `≤12`；结构 / 视线 / i2v 三项人工签字，签字绑 sha256，改图即作废）；③ `batch` 批次放行（P4 过 + 本批首帧全签 + 工作流已锁 + 网关在线，缺一不放）；④ `motion` 真运动判定（256×144 灰度 6fps 帧差中位数 ≥5.0，<3.0 判废）。另加 `workflow` 工作流指纹锁（file_sha256 + graph_sha256，图变了要 `--accept`）、`ratio` 有效出片率（生成秒 ÷ 成片秒）、`status` 位置对账（打断/换会话先跑）。`stage` 强制前置门禁：上一阶段未 approved 拒推进，跳过必须写理由，批准必须写人。新增 `references\gate-铁律.md`（G-01~G-12 + 不搬的四条）。实测：五张真实首帧色温门全过（R-B +17.6~+35.5）、阶段越级被拦、签字缺项被拦、图改后指纹被拦、网关离线放行被拦。修：命令速查里写死的 `C:\Users\nhwin` 改成 `$env:LOCALAPPDATA` |
 | 2.7.0 | 两条用户拍板的规矩落地（2026-12-11）：① **提示词预算铁律 `F-14`**——正文每 7.292 秒硬上限 450 词，`validate_storyboard.py` 新增 ERROR 级检查，超一条即不通过；起因 EP01 二十二段里十四段 550–700 词，只报 `W_REF_LENGTH` 警告照样出片，成片动作被抹平、手部与持物细节最先丢。② **画风改锁 3D 国漫（仿三维国风动画）**，赛璐璐·二维国漫标记弃用；P0 画风选项与禁用词表同步，`gen_asset.py` 新增 `STYLE_TAIL`/`STYLE_NEG` 与清单 `style` 字段（默认 `3d_guoman`），资产图自动接三维质感尾句（次表面皮肤、织纹布料、三维发丝、景深体积光、接触阴影），并删掉旧 `DEFAULT_NEG` 里的 `3d render`/`cgi`。③ 顺手修两个默认项：`unet` 反斜杠改正斜杠（旧值必 HTTP 400）、`device_clip` 默认 `cuda:0`（`cuda:1` 跨卡搬运会 `cudaErrorIllegalAddress` 崩实例）。 |
 | 2.8.0 | 链式引导的适用边界落地（2026-12-15，EP01 蒲公英 27 镜实跑）：① **批次按空间分，不按镜号分**——链式 `guide_frames=22` 会把上一段空间强拖进下一段，科普片每镜换构图，链式跑了三轮五遍全漂；改 20 批（1–3 段/批）一次全过，27 镜 17 分钟。新增「批次切分 vs 首帧驱动」整节，含切批判据表与拼接口径。② **`subject_definitions` 按 `appears` 过滤**（`_used_subjects()`，Audio 恒留）——以前只有 retention 过滤，不出现的角色照样被描述、照样被画进来。③ **summary 中性铁律**：summary 点主体名比 definition 更早生效，只写场景与事件。④ 更正拼接旧说法：`seg_00N.mp4` 是完整段，concat 后整体 `setpts` 拉齐配音即可，别逐段 trim。⑤ 实战教训补 6 行（书页自长汉字的后期打法、配音跨机交接、语义表必须看）。 |
 | 2.6.9 | 把官方 `h3-prompt-writing` 与 T8 提示词库并进本 skill（2026-12-10）：① 新增 `references/H3接触与几何约束条例-v2.2.md`——接触句六要素（部位/承物面/方向/力与惯性/相对位置/可见后果）、参考槽职责分层（`<Subject>` 与 `<Picture>` 不许混）、道具参考图禁带手、结尾约束六类白名单、机位安全区；② 官方原文 `references/official/base-en.txt`+`ref-en.txt` 入库；③ `validate_storyboard.py` 新增 `W-19` 接触机检（正反例已回归）；④ 红线三扩四；⑤ 挂接 T8 机制库 282 例。起因是 EP01-P1 八段四处穿模：左手消失、吉他穿学生胸口、握琴颈手断开、手臂插琴身、指板末端断弦 |
@@ -1285,8 +1328,8 @@ git -C $S push
 
 **三条使用规矩**：
 
-1. **流程真相仍是本文件**。七阶段、六段式、v3 JSON、帧网格，一条都不改。vendor 只用来"查证为什么"——某个判据的出处、病灶、实测反例。
-2. **vendor 的 `scripts/` 不许入口化**。他的 `validate_prompt.py` / `audit_contract.py` / `gate_check.py` / `check_locks.py` 全部按 Seedance 七段式写，跑我们的稿子会误报或直接 FAIL。我们的门只有 `validate_storyboard.py` / `mk_prompt.py` / `check_scene.py` / `check_all.py` / `h3qc.py`。
+1. **流程真相仍是本文件**。八阶段、六段式、v3 JSON、帧网格，一条都不改。vendor 只用来"查证为什么"——某个判据的出处、病灶、实测反例。
+2. **vendor 的 `scripts/` 不许入口化**。他的 `validate_prompt.py` / `audit_contract.py` / `gate_check.py` / `check_locks.py` 全部按 Seedance 七段式写，跑我们的稿子会误报或直接 FAIL。我们的门只有 `validate_storyboard.py` / `mk_prompt.py` / `check_scene.py` / `check_all.py` / `h3qc.py` / `gate.py`。
 3. **搬一条就要落地一条**：搬进来的规则必须改写成 H3 口径、进机检、记进第十六节版本记录。只在 vendor 里"看过了"不算融合。
 
 ### 17.1 适用（已在用或待适配）
@@ -1326,3 +1369,48 @@ git -C $S push
 2. 改写成 H3 口径（换字段、换单位、换阈值）；
 3. 落进脚本（`validate_storyboard.py` / `check_scene.py`），并跑正例 + 负例各一次；
 4. 记进 17.1 表格的状态列 + 第十六节版本记录。
+
+---
+
+## 十八、门禁台（V2.10.0 · 出处 OneTake v2.27.0，只借判据不借环境）
+
+`scripts\gate.py`，纯标准库，一个命令管一件事。铁律全文与「不该搬的四条」见 `references\gate-铁律.md`。
+
+**为什么加**：EP01 二十七镜连跑几轮，返工全出在同三个位置——首帧本身就错（花型、胡须笔、方块嘴）、批次放行前没人拦、出了问题靠人眼发现。这三个位置各有一道可机检的门，以前全靠记性。
+
+### 18.1 九阶段与台账
+
+```
+P0 立项锁 → P1 剧本 → P2 资产卡 → P3 分镜 → P4 前端校验 → K1 首帧定版 → P5 出片 → P6 质检 → D1 交付
+```
+
+`gate.py init` 在 `<作品>\_台账\gate\` 建六个文件：`stage_ledger.json`（阶段/批准人/跳过理由/history）、`host_profile.json`（环境自检）、`workflow_ledger.jsonl`（工作流指纹）、`keyframe_ledger.jsonl`（首帧签字）、`batch_ledger.jsonl`（放行）、`ratio.json`（出片率）。
+
+规矩只有一条：**上一阶段没 approved，下一阶段 `stage` 直接拒**。要跳必须 `--skip-reason`，要批必须 `--by`。
+
+### 18.2 四道新门
+
+| 门 | 命令 | 拦什么 | 判据 |
+|---|---|---|---|
+| 环境自检 | `probe --config 配置.json` | 网关离线、工作流 md5 不符、台账不可写 → **阻断 P5**；没 ffmpeg → 降级退 3 | 阻断与降级分开，降级项进交付清单 |
+| 首帧定版 | `keyframe ... --sign` | 灰光冷光首帧、没签字、签字后图又被改 | 色温 `R-B ≥ +10` 且暖占比 `≥ 20%`，同批极差 `≤ 12`；结构/视线/i2v 三项都要显式 `ok` |
+| 批次放行 | `batch --batch f --refs a.png b.png` | P4 没过、首帧没签、工作流未锁、网关离线 | 四条全过才写 `batch_ledger` |
+| 真运动 | `motion 成片.mp4` | 站桩、慢镜、一张静图糊弄 | 256×144 灰度、6fps 帧差中位数 `≥5.0` 过，`<3.0` 判废 |
+
+`ratio` 不算门，是交付必报项：生成素材总秒 ÷ 成片秒，超过 2.0 就在交付清单里写清返工浪费。
+
+### 18.3 三条反假绿灯
+
+1. **签字绑 sha256**：签完再改图，签字立刻作废，`batch` 会拦。防止「签的是上一版、跑的是这一版」。
+2. **降级退 3，不是退 0**：没 ffmpeg 就说降级，不许报「色温全过」。
+3. **只判可判的**：色温、帧差、字数、结构能算；「脸像不像、手在不在肩上、好看不好看」永远人看 `semantic_sheet.jpg`，脚本不替人下结论。
+
+### 18.4 打断恢复
+
+隔天回来、换对话、换机器，第一条命令：
+
+```powershell
+& $PY "$S\scripts\gate.py" status --project $P
+```
+
+它给三件事：哪几段过了、卡在哪一段、下一步做什么；顺带报自检状态、工作流记录数、已签首帧数、上次的有效出片率。**不凭记忆往下做**——这是 OneTake §0.0.3 唯一一条我原样搬过来的规矩。

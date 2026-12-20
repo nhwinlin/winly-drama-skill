@@ -2,7 +2,7 @@
 
 Winly Drama — 本地 MiniMax H3 短剧出片生产线（剧本 → 分镜 → 资产图 → 成片 → 质检）
 
-当前版本 **V2.5.0**，七阶段：P0 立项锁 → P1 剧本 → P2 资产 → P3 分镜 → P4 前端校验 → P5 出片 → P6 后端质检。
+当前版本 **V2.10.0**，八阶段：P0 立项锁 → P1 剧本 → P2 资产 → P3 分镜 → P4 前端校验 → **K1 首帧定版** → P5 出片 → P6 后端质检。
 
 ## 脚本
 
@@ -17,6 +17,22 @@ Winly Drama — 本地 MiniMax H3 短剧出片生产线（剧本 → 分镜 → 
 | `scripts/check_all.py` | **一键前端校验**：分镜硬规则 + 六段式组装 + 资产卡 |
 | `scripts/h3qc.py` | 成片抽帧质检（段缝、黑帧、清晰度）—— 只看信号层 |
 | `scripts/qc_semantic.py` | **语义核对表**：每段首/中/尾 3 帧 + 三问清单（道具在不在、几只手、几个人）—— 不自动判定 |
+| `scripts/gate.py` | **门禁台**（V2.10.0）：九阶段台账、环境自检、首帧三门槛签字、批次放行、工作流指纹锁、真运动判定、有效出片率 |
+
+## 门禁台（V2.10.0）
+
+七个阶段之外多一道 **K1 首帧定版**。台账落在 `<作品>\_台账\gate\`，铁律见 `references\gate-铁律.md`。
+
+```powershell
+& $PY "scripts\gate.py" init     --project <作品根>
+& $PY "scripts\gate.py" probe    --project <作品根> --config <配置.json>
+& $PY "scripts\gate.py" status   --project <作品根>          # 打断/换会话先跑这个
+& $PY "scripts\gate.py" keyframe --project <作品根> "资产卡\_refs\S01.png" --sign --structure ok --gaze ok --i2v ok --by 用户
+& $PY "scripts\gate.py" batch    --project <作品根> --batch f --refs "资产卡\_refs\a.png"
+& $PY "scripts\gate.py" motion   <成片.mp4>
+```
+
+退出码 **0 过 / 1 不过 / 2 用法或文件缺失 / 3 降级（降级不算绿）**。只判色温、帧差、字数、结构这些能算的；画面好不好看永远人看 `semantic_sheet.jpg`。
 
 ## 资产卡（V2.3.0）
 
@@ -62,6 +78,6 @@ Winly Drama — 本地 MiniMax H3 短剧出片生产线（剧本 → 分镜 → 
 
 `vendor/manju-laoli/` 是 `lixiaoxiao9888-create/manju-laoli-skill`（V8.2.0-SLIM，HEAD `5b7befe`，MIT）的原样镜像，11 包 / 138 份 md / 3.8 MB，**只读**。
 
-它是"查证为什么"的资料库，不是流程主体：七阶段、六段式、v3 JSON、帧网格仍以本仓库为准。他的 5 条判据与我们物理冲突（七段式投喂、每镜标焦段、单段 30 秒、Seedance 模型锁、M0 不持有图），照抄会坏片——适用与不适用清单见 `SKILL.md` 第十七节，使用规矩见 `vendor/SOURCE.md`。
+它是"查证为什么"的资料库，不是流程主体：八阶段、六段式、v3 JSON、帧网格仍以本仓库为准。他的 5 条判据与我们物理冲突（七段式投喂、每镜标焦段、单段 30 秒、Seedance 模型锁、M0 不持有图），照抄会坏片——适用与不适用清单见 `SKILL.md` 第十七节，使用规矩见 `vendor/SOURCE.md`。
 
 
