@@ -360,6 +360,26 @@ def chroma_drift(path, fps=24.0, sec=1.0, run_min=8, dev_min=2.0):
     return out or None
 
 
+_DIMS = {}
+
+
+def probe_dims(path):
+    """按 ffprobe 取真实宽高（V2.10.8）：以前靠「字节数 ÷ 候选高度列表」猜，
+    512×928 这类新档位一个都匹配不上，T8 就全线「测不到」。"""
+    if path in _DIMS:
+        return _DIMS[path]
+    out = run([FFPROBE, "-v", "error", "-select_streams", "v:0",
+               "-show_entries", "stream=width,height", "-of", "csv=p=0", path])
+    w = h = None
+    if isinstance(out, str) and "," in out:
+        try:
+            w, h = [int(x) for x in out.strip().split(",")[:2]]
+        except Exception:
+            w = h = None
+    _DIMS[path] = (w, h) if (w and h) else None
+    return _DIMS[path]
+
+
 def frame_stats(path, t, fps=24.0):
     """取 t 时刻单帧：返回 (平均像素, 拉普拉斯方差=清晰度)。用于判接缝帧是否被糊。"""
     import numpy as np
@@ -373,14 +393,20 @@ def frame_stats(path, t, fps=24.0):
         sz = os.path.getsize(raw)
         if sz == 0:
             return None
-        h = None
-        for cand in (416, 352, 704, 1088, 384, 480, 544, 720, 1080):
-            if sz % cand == 0:
-                h = cand
-                break
-        if not h:
-            return None
-        w = sz // h
+        dm = probe_dims(path)
+        if dm:
+            w, h = dm
+            if sz != w * h:      # 抽样帧与流宽高不一致（极少见），退回猜
+                dm = None
+        if not dm:
+            h = None
+            for cand in (416, 352, 704, 1088, 384, 480, 544, 720, 928, 1080, 736):
+                if sz % cand == 0:
+                    h = cand
+                    break
+            if not h:
+                return None
+            w = sz // h
         a = np.frombuffer(open(raw, "rb").read(w * h), dtype=np.uint8).astype(np.float32)
         # 4 邻域拉普拉斯
         lap = (a.reshape(h, w)[1:-1, 1:-1] * 4
@@ -440,13 +466,16 @@ def frame_diff_at(path, t, fps=24.0):
         sz = os.path.getsize(a)
         if sz == 0 or not os.path.exists(b):
             return None
-        h = 416 if sz % 416 == 0 else None
-        # 判断尺寸：用宽度=像素数/高
-        for cand_h in (416, 352, 704, 1088, 384, 480, 544, 480):
-            if sz % cand_h == 0:
-                w = sz // cand_h
-                h = cand_h
-                break
+        dm = probe_dims(path)
+        if dm and sz == dm[0] * dm[1]:
+            w, h = dm
+        else:
+            w = h = 0
+            for cand_h in (416, 352, 704, 1088, 384, 480, 544, 720, 928, 736):
+                if sz % cand_h == 0:
+                    w = sz // cand_h
+                    h = cand_h
+                    break
         if not w or not h:
             return None
         x = np.frombuffer(open(a, "rb").read(w * h), dtype=np.uint8).astype(np.float32) / 255.0
